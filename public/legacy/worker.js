@@ -192,12 +192,12 @@ var ExcelImporterCore = (function () {
           saldoAnt++;
           var cuA = g(row2, 'cuit');
           var vA = toNum(g(row2, 'ventas')); if (vA == null) vA = toNum(g(row2, 'saldoComp')); if (vA == null) vA = toNum(g(row2, 'monto'));
-          records.push({ c: str(g(row2, 'cliente')), f: str(g(row2, 'fantasia')), cuit: cuA == null ? '' : String(cuA).replace(/\D/g, ''), d: '', comp: 'Saldo Anterior', san: true, s: null, v: vA });
+          records.push({ c: str(g(row2, 'cliente')), f: str(g(row2, 'fantasia')), cuit: cuA == null ? '' : String(cuA).replace(/\D/g, ''), cuit_raw: cuA == null ? '' : String(cuA).trim(), d: '', comp: 'Saldo Anterior', san: true, s: null, v: vA });
           continue;
         }
         var cuit = g(row2, 'cuit');
         records.push({
-          c: str(g(row2, 'cliente')), f: str(g(row2, 'fantasia')), cuit: cuit == null ? '' : String(cuit).replace(/\D/g, ''),
+          c: str(g(row2, 'cliente')), f: str(g(row2, 'fantasia')), cuit: cuit == null ? '' : String(cuit).replace(/\D/g, ''), cuit_raw: cuit == null ? '' : String(cuit).trim(),   // texto ORIGINAL: el servidor lo valida (una letra lo rechaza)
           d: toISO(g(row2, 'fecha')), comp: comp, s: toNum(g(row2, 'saldoComp')), m: toNum(g(row2, 'monto')),
           // Fase 2A.1: datos para distinguir cuotas/partes reales de duplicados exactos
           due: toISO(g(row2, 'venc')), q: str(g(row2, 'cuota')), ve: toNum(g(row2, 'ventas')), co: toNum(g(row2, 'cobros')), ix: r2
@@ -212,7 +212,7 @@ var ExcelImporterCore = (function () {
         if (!cli) continue;
         var cu = g(row3, 'cuit');
         records.push({
-          c: cli, f: str(g(row3, 'fantasia')), cuit: cu == null ? '' : String(cu).replace(/\D/g, ''),
+          c: cli, f: str(g(row3, 'fantasia')), cuit: cu == null ? '' : String(cu).replace(/\D/g, ''), cuit_raw: cu == null ? '' : String(cu).trim(),
           s: toNum(g(row3, 'saldo')), loc: str(g(row3, 'localidad')), prov: str(g(row3, 'provincia')),
           tel: str(g(row3, 'telefono')), dom: str(g(row3, 'domicilio')), email: str(g(row3, 'email'))
         });

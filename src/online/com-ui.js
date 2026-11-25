@@ -39,6 +39,8 @@ function calWire(p, base, amountOf, after) {
   ['Inst', 'Freq', 'First'].forEach(x => { const e = $$(x); if (e) { e.onchange = upd; e.oninput = upd; } });
   return upd;
 }
+// documento del cliente tal como está en el padrón: CUIT (igual que siempre) o «DNI 30111222» (ejemplo ficticio); nunca se inventa un CUIT a partir de un DNI
+const docLabel = c => c.cuit || ((c.doc_type || 'SIN DOCUMENTO') + (c.doc_number ? ' ' + c.doc_number : ''));
 const terms = (k, t) => !t ? '—' : k === 'FINANCIACION' ? finTerms(t)
   : 'Vence ' + dmy(t.due_date) + ' (' + t.days + ' días) · Emisor: ' + (t.issuer_is_client ? 'el mismo cliente' : esc(t.issuer_name)) + (t.issuer_cuit ? ' · CUIT ' + t.issuer_cuit : '');
 const head = (sub, title, desc, extra = '') => '<div class="heading"><div><div class="eyebrow">' + sub + '</div><h1>' + title + '</h1><p class="lead">' + desc + '</p></div>' + extra + '</div>';
@@ -245,7 +247,7 @@ async function mount(api, me, host) {
       '<div class="selecttype"><button class="typebtn ' + (st.type === 'FINANCIACION' ? 'active' : '') + '" data-type="FINANCIACION" type="button">▤ Financiación propia<small>Cuotas, frecuencia y primer vencimiento</small></button>' +
       '<button class="typebtn ' + (st.type === 'ECHEQ' ? 'active' : '') + '" data-type="ECHEQ" type="button">▣ Aceptación de e-cheq<small>Emisor, importe y plazo</small></button></div>' +
       '<div class="fg"><label class="field spanall"><span>CLIENTE (nombre, razón social o CUIT)</span><input class="input" id="cSearch" autocomplete="off" placeholder="Ej.: TECNO o 30-50001091-2" value="' + esc(st.client ? st.client.razon_social : st.search) + '"><div id="cSugg"></div></label>' +
-      '<label class="field"><span>CUIT DEL CLIENTE</span><input class="input" readonly id="cCuit" value="' + esc(st.client ? (st.client.cuit || 'Sin CUIT · ' + st.client.doc_type + ' ' + (st.client.doc_number || '')) : '') + '"></label>' +
+      '<label class="field"><span>CUIT O DNI DEL CLIENTE</span><input class="input" readonly id="cCuit" value="' + esc(st.client ? docLabel(st.client) : '') + '"></label>' +
       '<label class="field"><span>NÚMERO DE PEDIDO / REFERENCIA</span><input class="input" id="cOrder" placeholder="Ej.: 26940" maxlength="60"></label>' +
       (st.type === 'FINANCIACION' ? '<div id="cKpi" class="spanall">' + (st.client ? kpiBox(st.kpi, 0) : '<p class="micro">Elegí un cliente para ver su KPI orientativo.</p>') + '</div>' : '') +
       '<div class="field"><span>' + (a && a.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL') + '</span><div class="input" style="background:var(--soft)">' + esc(a ? (a.channel === 'CARTERA' ? 'Cartera · ' + (a.cartera_label || '') : a.branch === 'SAN_JUAN' ? 'San Juan' : 'Montecaseros') : '—') + '</div></div>' +
@@ -281,7 +283,7 @@ async function mount(api, me, host) {
         '<small>' + esc(c.cuit ? 'CUIT ' + c.cuit : c.doc_type + ' ' + (c.doc_number || '—')) + (c.localidad ? ' · ' + esc(c.localidad) : '') + (c.selectable ? '' : ' · EN REVISIÓN: ' + esc((c.review_reasons || []).join(', '))) + '</small></button>').join('') + '</div>'
         : '<div class="note warn"><b>CLIENTE NO ENCONTRADO.</b> Pedí a Administración que lo incorpore o corrija en el padrón (Panel General → Padrón de clientes). No cargues datos a mano.</div>';
       box.querySelectorAll('[data-cli]').forEach(b => b.onclick = async () => {
-        const c = L[+b.dataset.cli]; st.client = c; inp.value = c.razon_social; box.innerHTML = ''; $('#cCuit').value = c.cuit || 'Sin CUIT · ' + c.doc_type + ' ' + (c.doc_number || '');
+        const c = L[+b.dataset.cli]; st.client = c; inp.value = c.razon_social; box.innerHTML = ''; $('#cCuit').value = docLabel(c);
         if (st.type === 'FINANCIACION') { try { st.kpi = await api.comKpi(c.id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } st.kpi = { status: 'SIN_HISTORIAL', detail: errMsg(e) }; } sched(); }
       });
     }

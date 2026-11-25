@@ -21,6 +21,7 @@ export function dailyDispatchStore(sb){
   seal:(id,snapshot)=>rpc('daily_dispatch_seal',{p_id:id,p_snapshot:snapshot}),
   claim:()=>rpc('daily_dispatch_claim'),
   guard:(id,token)=>rpc('daily_dispatch_guard',{p_id:id,p_token:token}),
+  canSend:()=>rpc('daily_dispatch_can_send',{}),   // domingos/feriados (fecha de Mendoza AHORA): se verifica justo antes de transmitir
   finish:(id,token,state,reference,error)=>rpc('daily_dispatch_finish',{p_id:id,p_token:token,p_state:state,p_reference:reference,p_error:error}),
   incident:(id,error)=>rpc('daily_dispatch_incident',{p_id:id,p_error:error}),
   async download(path){
@@ -94,7 +95,9 @@ export async function sendDailyDispatch(sb,options={}){
    const prior=await delivery.lookup(key);
    if(prior?.state==='ACCEPTED'){await finish('SENT',prior.id);out.sent++;continue;}
    if(prior&&['HELD','PROCESSING'].includes(prior.state)){await finish('HELD',null,'RESULTADO_INCIERTO');out.held++;continue;}
-   const guard=async()=>{if(await store.guard(j.id,j.token)!==true)throw Object.assign(fail('CONFIGURATION_CHANGED'),{code:'ABORTED',reason:'CONFIGURATION_CHANGED'});};
+   const guard=async()=>{if(await store.guard(j.id,j.token)!==true)throw Object.assign(fail('CONFIGURATION_CHANGED'),{code:'ABORTED',reason:'CONFIGURATION_CHANGED'});
+    // Tomado el sábado 23:59 y transmitido el domingo 00:00: NO sale; queda PENDIENTE con la misma clave y sale el próximo día habilitado
+    if(store.canSend&&await store.canSend()!==true)throw Object.assign(fail('NO_HABIL'),{code:'ABORTED',reason:'NO_HABIL'});};
    await guard();
    const s=j.snapshot;
    if(!s||![...s.to,...s.cc].includes(j.recipient))throw fail('SNAPSHOT_INVALIDO');
@@ -108,6 +111,7 @@ export async function sendDailyDispatch(sb,options={}){
   }catch(e){
    const c=codeOf(e);
    if(ambiguous(e)||c==='RESULTADO_NO_REGISTRADO'){await finish('HELD',null,c).catch(()=>{});out.held++;continue;}
+   if(e.reason==='NO_HABIL'){await finish('PENDING',null,'NO_HABIL').catch(()=>{});out.retry++;out.stop='NO_HABIL';break;}   // sin envío; se retoma el próximo día habilitado
    if(e.reason==='CONFIGURATION_CHANGED'){await finish('HELD',null,'CONFIGURATION_CHANGED').catch(()=>{});out.held++;continue;}
    if(transient.has(c)){await finish('PENDING',null,c).catch(()=>{});out.retry++;out.stop=c;break;}
    // Archivo cambiado, distribución inválida, rechazo permanente o cualquier falla desconocida: intervención administrativa.

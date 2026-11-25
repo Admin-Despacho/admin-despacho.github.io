@@ -62,6 +62,9 @@ export function smtpTransport({ connect, startTls, timeoutMs=25000, maxBytes=25*
       await cmd('DATA',354,'DATA');
       // Desde el primer byte DATA, un corte podría haber dejado un correo aceptado: no repetirlo a ciegas.
       if (reviewer && !receiptReviewBcc(message)) throw new Error('REVIEW_WINDOW_ENDED');
+      // Revalidación DESPUÉS del 354 e inmediatamente ANTES del primer byte del cuerpo (p. ej. el día cambió mientras el servidor demoraba
+      // el 354): si corta, no se escribe NADA del cuerpo y el resultado NO es incierto (dataStarted sigue en falso).
+      if(beforeData)await beforeData();
       dataStarted=true;
       const raw=message.raw.replace(/\r?\n/g,'\r\n').replace(/(^|\r\n)\./g,'$1..');
       await write(raw+(raw.endsWith('\r\n')?'':'\r\n')+'.\r\n');

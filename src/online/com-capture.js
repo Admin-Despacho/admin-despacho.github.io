@@ -1,10 +1,13 @@
 // Captura local inmediata, independiente del emisor comercial y de la conexión.
 const DBN = 'okd-com-ingest', STORE = 'jobs';
 export const SIZE = 2000;
+// Un lector anterior no conoce cuit_raw. Conservar esa ausencia permite retener el DNI.
+const originalDocument = r => Object.prototype.hasOwnProperty.call(r, 'cuit_raw') ? { cuit_raw: r.cuit_raw ?? '' } : {};
 const pick = (kind, records) => kind === 'sc' ? (records || []).map(r => r.san
-  ? { c: r.c || '', cuit: r.cuit || '', comp: 'Saldo Anterior', san: true }
-  : { c: r.c || '', cuit: r.cuit || '', comp: r.comp || '', n: r.n || '', d: r.d || '', m: r.m ?? null, ve: r.ve ?? null, s: r.s ?? null, due: r.due || '', q: r.q || '' })
-  : (records || []).map(r => ({ c: r.c || '', cuit: r.cuit || '', saldo: r.s ?? null, localidad: r.loc || '' }));
+  ? { c: r.c || '', cuit: r.cuit || '', ...originalDocument(r), comp: 'Saldo Anterior', san: true }
+  : { c: r.c || '', cuit: r.cuit || '', ...originalDocument(r), comp: r.comp || '', n: r.n || '', d: r.d || '', m: r.m ?? null, ve: r.ve ?? null, s: r.s ?? null, due: r.due || '', q: r.q || '' })
+  : (records || []).map(r => ({ c: r.c || '', cuit: r.cuit || '', ...originalDocument(r), saldo: r.s ?? null, localidad: r.loc || '' }));   // cuit_raw: texto ORIGINAL para validar en el servidor
+export const pickRecords = (kind, records) => pick(kind, records);   // = lo que la app envía al servidor (también lo usa la herramienta de recuperación)
 const digest = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), x => x.toString(16).padStart(2, '0')).join('');
 function tx(mode, fn) { return new Promise((ok, ko) => {
   const r = indexedDB.open(DBN, 1);
