@@ -1,0 +1,22 @@
+const { PGlite } = require('@electric-sql/pglite');
+const { readFileSync } = require('node:fs');
+const assert = require('node:assert/strict');
+(async()=>{
+ const db=new PGlite();
+ const source=file=>readFileSync(__dirname+'/'+file,'utf8');
+ await db.exec(`create table com_clients(id uuid default gen_random_uuid(), cuit text,status text,razon_social text,nombre text);
+ create table com_sc_documents(cuit text,client_name text,last_ingest_id bigint);
+ create table com_reconciliation_issues(ingest_id bigint,cuit text,kind text,detail jsonb,client_id uuid,unique(ingest_id,cuit,kind));
+ create function _com_norm(text) returns text language sql immutable as $$select upper($1)$$;
+ create function _com_client_doc_key(com_clients,boolean) returns text language sql stable as $$select $1.cuit$$;
+ insert into com_clients(cuit,status,razon_social,nombre) values ('A','ACTIVO','UNO','UNO'),('DNI:B','REVISION','B','B'),('C','BAJA','C','C'),('D','ACTIVO','D','D'),('D','REVISION','D','D');
+ insert into com_sc_documents values ('A','OTRO',1),('DNI:B','B',1),('C','C',1),('D','D',1),('E','E',2);`);
+ await db.exec(source('revertir_conciliacion.sql'));
+ const run=async d=>{await db.exec('truncate com_reconciliation_issues; select _com_reconcile_padron(1,'+d+'); select _com_reconcile_padron(1,'+d+');');return (await db.query('select * from com_reconciliation_issues order by cuit')).rows};
+ const all=await run(false), dni=await run(true);
+ assert.equal(all.length,3);assert.equal(dni.length,1);
+ await db.exec(source('00_conciliacion_por_lote.sql'));
+ assert.deepEqual(await run(false),all);assert.deepEqual(await run(true),dni);
+ await db.exec(source('revertir_conciliacion.sql'));assert.deepEqual(await run(false),all);
+ console.log('Conciliación completa, solo DNI, reintento y reversión: OK'); await db.close();
+})().catch(e=>{console.error(e.message);process.exitCode=1});

@@ -2322,6 +2322,12 @@ const UI = {
       RouteStore.data[res.kind] = payload;
       await DB.set('ds:' + res.kind, payload);
       this.applyData(res.kind);
+      if (res.kind === 'pedidos' && window.OKD_INDEX_ORDER_INVOICES) {
+        try { await window.OKD_INDEX_ORDER_INVOICES(f, res.records); }
+        catch (error) {
+          alert('El informe quedó en este dispositivo. Falló el registro de las facturas por pedido en el servidor. Volvé a cargar el archivo para reintentar.');
+        }
+      }
       if (res.kind === 'pedidos') window.OKD_SYNC_RECEIPT_ITEMS?.(res.records).catch(e => console.warn('Vinculación de comprobantes:', e.message));
       try { if ((res.kind === 'sc' || res.kind === 'cc') && typeof window.OKD_COM_INGEST === 'function') await window.OKD_COM_INGEST(res.kind, payload, f); } catch (e) { alert('La carga operativa se conservó, pero no se confirmó el respaldo Comercial. Conservá el archivo y avisá a Administración.'); }   // Autorizaciones Comerciales: historial en segundo plano (nunca bloquea la carga)
       toast(this.kindLabel(res.kind) + ' cargado: ' + res.count + ' registros.', 2600);

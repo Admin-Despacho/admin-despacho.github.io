@@ -68,6 +68,13 @@ async function loadLegacy() {
         if (/(^|[^_])RULES_OUTDATED/.test(e.message || '')) { const f = await api.financialRules(); window.OKD_APPLY_RULES && window.OKD_APPLY_RULES(f); throw new Error('Las reglas financieras cambiaron (v' + f.version + '). Se recalculó la hoja: revisá los montos y publicá de nuevo.'); }
         throw e; } }, status: id => api.routeStatus(id), subscribe: cb => api.subscribe(cb) }
   };
+  window.OKD_INDEX_ORDER_INVOICES = async (file, records) => {
+    if (api.mode !== 'online') return;
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const orders = records.map(order => ({ id: order.id, invoices: order.facturas }));
+    await api._rpc('noc_import_orders', { p_hash: hash, p_orders: orders });
+  };
   window.OKD_SYNC_RECEIPT_ITEMS = async records => {
     if (api.mode !== 'online' || !records?.length) return;
     const { orders } = await api._rpc('sync_pending_receipt_items', {});
