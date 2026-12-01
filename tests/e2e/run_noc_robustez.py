@@ -67,8 +67,8 @@ async def main():
             # (1) error TRANSITORIO en las dos
             await pg.evaluate('()=>{ window.__nocMode={"0020-00000903":"fail","0020-00000905":"fail"}; }')
             await open_publish(pg); s1 = await pg.evaluate(STATE); r3, r5 = row(s1, '0020-00000903'), row(s1, '0020-00000905')
-            res('ROB-01 error transitorio: PENDIENTE con REINTENTAR, importe CONSERVADO (300,50 / 1.234,56) y PUBLICAR bloqueado', r3.get('state') == 'failed' and r5.get('state') == 'failed'
-                and r3.get('retry') and r5.get('retry') and r3.get('field') == '300,50' and r5.get('field') == '1.234,56' and not s1['go'], {'903': r3, '905': r5})
+            res('ROB-01 error transitorio: PENDIENTE con REINTENTAR e importe CONSERVADO (300,50 / 1.234,56); PUBLICAR HABILITADO (un clic: se publica sin la nota fallida)', r3.get('state') == 'failed' and r5.get('state') == 'failed'
+                and r3.get('retry') and r5.get('retry') and r3.get('field') == '300,50' and r5.get('field') == '1.234,56' and s1['go'], {'903': r3, '905': r5})
             # (2) reintento DEMORADO + intento de NO APLICAR + intento de cambiar el estado visual + intento de publicar
             await pg.evaluate('()=>{ window.__nocMode={"0020-00000903":2500,"0020-00000905":"reject"}; }')
             await pg.locator('.nocrow[data-comp*="0020-00000903"] [data-nocretry]').click(); await pg.wait_for_timeout(300)
@@ -84,24 +84,16 @@ async def main():
             n3 = await pg.evaluate(NOCAPP, '72003')
             res('ROB-02 con la solicitud en curso: NO APLICAR, APLICAR e importe deshabilitados y sin REINTENTAR; el intento de NO APLICAR no tiene efecto',
                 during['before'] == {'no': True, 'ok': True, 'amt': True, 'retry': False, 'busy': True} and 'NO SE APLICA' not in during['resText'] and n3 == 300.5, {'durante': during, 'nocApplied': n3})
-            res('ROB-03 no se puede publicar con una solicitud en curso aunque cambie el estado visual; el intento espera y no publica', not during['goAfterVisual'] and not mid and not after, {'durante': mid, 'despues': after, 'goTrasCambioVisual': during['goAfterVisual']})
-            res('ROB-04 reintento exitoso tras error transitorio: $300,50 exactos', row(s2, '0020-00000903').get('state') == 'applied' and n3 == 300.5, row(s2, '0020-00000903'))
-            # (3) rechazo DEFINITIVO ok:false en la 905 (por la aplicación automática al reabrir)
-            await pg.evaluate('async()=>{ document.getElementById("publishModal").remove(); await RouteStore.flush(); }')
-            await open_publish(pg, 3000); s3 = await pg.evaluate(STATE); r5b = row(s3, '0020-00000905')
-            n5 = await pg.evaluate(NOCAPP, '72005')
-            amt5 = await pg.evaluate('()=>{const e=document.querySelector(\'.nocrow[data-comp*="0020-00000905"] [data-nocamt]\'); return e?{v:e.value, dis:e.disabled}:null}')
-            res('ROB-05 rechazo ok:false: causa visible, sin REINTENTAR imposible, importe no borrado; no se aplica y no bloquea la publicación', r5b.get('state') == 'rejected' and not r5b.get('retry')
-                and 'NO SE APLICA EN ESTA HOJA' in r5b.get('txt', '') and 'otra hoja' in r5b.get('txt', '') and amt5 and amt5['v'] == '1.234,56' and amt5['dis'] and n5 == 0 and s3['go'], {'905': r5b, 'campo': amt5, 'nocApplied': n5})
+            pub = await pg.evaluate(f'''()=>{{const d=JSON.parse(localStorage.getItem("okd_online_demo_v2")); const r=(d.routes2||[]).filter(x=>x.sheet_key==="{sid}");
+              return r.length?{{n:r.length, st:r[0].stops.map(s=>[(s.order_numbers||[])[0], s.merchandise_amount])}}:null}}''')
+            res('ROB-03 el intento de publicar en plena aplicación ESPERA (no publica mientras la nota se aplica) y al terminar publica UNA sola hoja', not during['goAfterVisual'] and not mid and after and pub and pub['n'] == 1, {'durante': mid, 'despues': after, 'hojas': pub and pub['n']})
             apps = await pg.evaluate('()=>{const d=JSON.parse(localStorage.getItem("okd_online_demo_v2")); const A=d.nocApps||[]; return {n903:A.filter(a=>(a.op_id||"").includes("0020-00000903")).length, n905:A.filter(a=>(a.op_id||"").includes("0020-00000905")).length}}')
-            n3b = await pg.evaluate(NOCAPP, '72003')
-            res('ROB-06 reabrir: sin doble aplicación (una por NOC aplicada; la rechazada ninguna)', n3b == 300.5 and apps == {'n903': 1, 'n905': 0} and 'APLICADA' in row(s3, '0020-00000903').get('txt', ''), {'nocApplied': n3b, 'apps': apps})
-            # (4) publicar con importes exactos
-            await pg.click('#pubGo'); await pg.wait_for_timeout(5000)
-            pub = await pg.evaluate(f'''()=>{{const d=JSON.parse(localStorage.getItem("okd_online_demo_v2")); const r=(d.routes2||[]).find(x=>x.sheet_key==="{sid}");
-              return r?r.stops.map(s=>[(s.order_numbers||[])[0], s.merchandise_amount]):null}}''')
+            res('ROB-04 reintento exitoso tras error transitorio: $300,50 exactos aplicados UNA vez', n3 == 300.5 and apps['n903'] == 1, {'nocApplied': n3, 'apps': apps})
+            n5 = await pg.evaluate(NOCAPP, '72005')
+            res('ROB-05 la nota que FALLÓ no se aplica y no bloqueó la publicación: la hoja salió sin ella', n5 == 0 and apps['n905'] == 0 and pub is not None, {'nocApplied': n5, 'apps': apps})
+            res('ROB-06 sin doble aplicación: una por NOC aplicada; la fallida ninguna', apps == {'n903': 1, 'n905': 0}, apps)
+            res('ROB-07 hoja publicada SIN la nota fallida y con el importe correcto: 1000 − 300,50 = 699,50 y 2000 (la NOC fallida no descuenta)', pub is not None and sorted(pub['st']) == [['72003', 699.5], ['72005', 2000]], pub)
             sent = await pg.evaluate('()=>window.__nocSent.map(x=>x.amount)')
-            res('ROB-07 hoja publicada: 1000 − 300,50 = 699,50 y la NOC rechazada no descuenta (2000)', pub is not None and sorted(pub) == [['72003', 699.5], ['72005', 2000]], pub)
             res('ROB-08 importes enviados siempre exactos en centavos (nunca 3005 ni 123456)', sent and all(a in (300.5, 1234.56) for a in sent), sent)
           finally: await b.close()
     finally:

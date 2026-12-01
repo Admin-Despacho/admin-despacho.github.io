@@ -1279,11 +1279,13 @@ const Publisher = {
   },
   nocGate(m) {
     const go = m.querySelector('#pubGo'); if (!go) return;
-    const busy = this.nocBlocking(m), base = m.dataset.baseBlocked === '1';
+    // UN CLIC: solo se espera mientras una nota SE ESTÁ APLICANDO; una nota pendiente o que falló NO deshabilita PUBLICAR (se publica sin ella)
+    const busy = !!(m._nocInflight && m._nocInflight.size), base = m.dataset.baseBlocked === '1', failed = !!m.querySelector('.nocrow[data-nocstate="failed"]');
     go.disabled = base || busy;
     const note = m.querySelector('#pubNocWait');
-    if (note) { note.hidden = !busy; note.textContent = m.querySelector('.nocrow[data-nocstate="failed"]') ? 'Hay notas de crédito que no se pudieron aplicar: reintentá o elegí NO APLICAR antes de publicar.' : 'Aplicando notas de crédito… esperá a que terminen para publicar.'; }
+    if (note) { note.hidden = !(busy || failed); note.textContent = busy ? 'Aplicando notas de crédito… esperá a que termine.' : 'Hay notas de crédito que no se pudieron aplicar: la hoja se publica sin ellas (podés reintentar antes si querés).'; }
   },
+
   nocItem(r, n) { return { comp: n.comp, cuit: n.cuit || (r.calc && r.calc.cuit) || '', issued_date: n.d || '', original_amount: n.orig, available_amount: n.amt }; },
   rowOrders(r) { return [r.mainOrder, r.shipOrder].concat(r.orders || []).filter(Boolean).map(String).filter((v, i, a) => a.indexOf(v) === i); },
   // RC3: antecedente en una hoja CANCELADA (mismo pedido): en revisión → solo informa; MANTENIDA por Administración → se puede considerar sin un segundo consumo
@@ -1536,7 +1538,44 @@ const Publisher = {
     });
   },
   problems() {
-    return this.rows().filter(r => (!r.stopType || r.stopType === 'PEDIDO')).filter(r => { const st = baseStatus(r); return r.monto == null || (st.blocking && !(r.calc && r.calc.shipProv && st.issues.every(i => i.level !== 'error' && (i.level !== 'warn' || i.code === 'ENVÍO A CONFIRMAR')))); });
+    return this.rows().filter(r => {
+      if (r.stopType && r.stopType !== 'PEDIDO') return false;
+      const st = baseStatus(r);
+      if (r.monto == null || r.shipPending) return true;
+      return st.blocking && st.issues.some(i => {
+        if (i.level !== 'error' && i.level !== 'warn') return false;
+        if (SALDO_AUSENTE.has(i.code) || canAck(i)) return false;
+        return !(r.calc && r.calc.shipProv && i.code === 'ENVÍO A CONFIRMAR');
+      });
+    });
+  },
+  // UN CLIC · pisos del SERVIDOR para TODA la hoja (una llamada) y corrección de las filas: la nota que causa el faltante queda SIN aplicar
+  // (se libera su reserva) y la parte que siga corta se sube a su piso. Hoja, PDF y Excel salen de estas mismas filas.
+  async ajustarPisos(rows, carrier, responsable) {
+    const nb = window.OKD_BRIDGE && window.OKD_BRIDGE.noc; if (!nb || !nb.floors) return [];   // mismo puente de notas que usa el resto del Constructor
+    let fl; try { fl = await nb.floors({ sheet_key: RouteStore.sheetId, stops: (await this.payload(carrier, responsable)).stops }); } catch (e) { return []; }   // sin respuesta: controla la publicación
+    const avisos = [], ars = v => '$' + Number(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    for (const f of (Array.isArray(fl) ? fl : [])) {
+      const r = rows[f.i]; if (!r) continue;
+      const fm = Number(f.floor_main) || 0, fs = Number(f.floor_ship) || 0, n0 = Money.net(r);
+      const sinPiso = (f.desconocidos || []).length > 0;   // piso no verificable: no se puede afirmar que la nota lo respeta → se descarta
+      if ((sinPiso || Number(n0.main || 0) < fm - 0.004 || Number(n0.ship || 0) < fs - 0.004) && r.nocApplied > 0) {
+        for (const x of (r.nocList || [])) {
+          try { await nb.release(RouteStore.sheetId, x.fingerprint); }
+          catch { r.nocLiberarAlPublicar = [...new Set([...(r.nocLiberarAlPublicar || []), x.fingerprint])]; }
+        }
+        RouteStore.log({ tipo: 'NOC sin aplicar: dejaría el cobro por debajo del saldo exigible', pedido: r.mainOrder, notas: (r.nocList || []).map(x => x.comp || x.fingerprint).join(', ') });
+        r.nocList = []; r.nocApplied = 0;
+      }
+      const p = Money.parts(r); let cambio = false;
+      if ((p.main == null || p.main < fm - 0.004) && fm > 0) { if (r.cobradoMain === 'Sí') { r.cobradoMainOrig = 'Sí'; r.cobradoMain = 'No'; }   /* la marca del operario se conserva: el servidor la aplica SOLO a la factura financiada */ r.montoManual = true; r.montoMercaderiaManual = Math.round(fm * 100) / 100; r.saldoRevisado = { amount: r.montoMercaderiaManual, by: 'saldo exigible (servidor)', at: new Date().toISOString() }; cambio = true; }
+      if ((p.ship == null || p.ship < fs - 0.004) && fs > 0) { if (r.cobradoShip === 'Sí') r.cobradoShip = 'No'; r.hasShip = true; r.shipCostManual = true; r.shipCost = Math.round(fs * 100) / 100; cambio = true; }
+      if (cambio) { const t = Money.net(r).total; r.monto = t; avisos.push('Pedido ' + r.mainOrder + ': importe actualizado a ' + ars(t) + (fs > 0 ? ', envío incluido' : ''));
+        RouteStore.log({ tipo: 'importe actualizado al saldo exigible', pedido: r.mainOrder, final: t, mercaderia: fm, envio: fs, fuentes: (f.fuentes || []).join(' · ') }); }
+      if (sinPiso) RouteStore.log({ tipo: 'Publicación con saldo no verificable', pedido: r.mainOrder, importe: Money.net(r).total, operador_id: window.OKD_ME?.id, detalle: f.desconocidos });
+    }
+    if (avisos.length) await RouteStore.flush();
+    return avisos;
   },
   async payload(carrier, responsable) {
     return { sheet_key: RouteStore.sheetId, carrier_id: carrier.id, responsable_id: responsable,
@@ -1604,15 +1643,22 @@ const Publisher = {
     const rt = m.querySelector('#pubRetry');
     if (rt) rt.onclick = async () => { rt.disabled = true; await FinancingPlans.retry(); m.remove(); this.open(); }; // vuelve a verificar plantilla y financiación
     m.querySelector('#pubGo').onclick = async ev => {
+      // UN CLIC: una sola acción en curso por hoja (un doble clic no lanza un segundo intento en paralelo)
+      if (m._accion) return; const accion = m._accion = {};
+      try { await this._publicarHoja(m, ev); } finally { if (m._accion === accion) m._accion = null; }
+    };
+    this._publicarHoja = async (m, ev) => {
       // nunca se publica con NOC aplicándose o con error (aunque el clic llegue antes de que el botón se deshabilite)
       if (this._nocRun) { try { await this._nocRun; } catch (e) { } }
       while (m._nocInflight && m._nocInflight.size) { try { await Promise.allSettled([...m._nocInflight]); } catch (e) { } }   // reintentos y aplicaciones manuales incluidos
-      if (this.nocBlocking(m)) { const er = m.querySelector('#pubErr'); er.textContent = 'Hay notas de crédito pendientes de aplicar: reintentá o elegí NO APLICAR.'; er.hidden = false; this.nocGate(m); return; }
+      // UN CLIC: una nota sin destino inequívoco (o que falló) NO detiene la hoja: se publica SIN aplicarla (sin reserva ni consumo)
+      m.querySelectorAll('.nocrow[data-nocstate="pending"], .nocrow[data-nocstate="failed"]').forEach(el => { el.dataset.nocstate = 'resolved'; el.classList.add('nocdone'); const o = el.querySelector('[data-nocres]'); if (o) o.textContent = 'NO SE APLICA'; });
       ev.target.disabled = true;
       try {
         // bultos OPCIONALES: vacío = sin dato (no se completa un 0 ficticio); si se informa, debe ser un entero ≥ 0
         const bv = bulVals(); if (bv.some(v => v !== '' && !/^\d+$/.test(v))) { const er = m.querySelector('#pubErr'); er.textContent = 'Si informás bultos, tiene que ser un número entero (o dejalo vacío).'; er.hidden = false; ev.target.disabled = false; return; }
         rows.forEach((r, i) => { r.bultos = bv[i] === '' ? null : parseInt(bv[i], 10); });
+        const avisos = m._avisos = [...new Set([...(m._avisos || []), ...await this.ajustarPisos(rows, carrier, (m.querySelector('#pubResp') || {}).value || null)])];   // UN CLIC: nunca por debajo del saldo exigible (el aviso se conserva si hay reintento)
         const keep = rows.map(r => ({ r, monto: r.monto, obs: r.obsPago }));
         // V4.20: MONTO publicado = neto a cobrar (con la nota descontada: primero mercadería, luego envío). El detalle de las notas
         // de crédito YA NO va a la hoja ni al PDF operativo: OBSERVACIONES DE PAGO lleva solo lo que escribió el operador.
@@ -1621,8 +1667,10 @@ const Publisher = {
         try {
         const respSel = m.querySelector('#pubResp');
         const pl = await this.payload(carrier, respSel ? respSel.value : null); const veh = m.querySelector('#pubVeh'); if (veh && veh.value) pl.vehicle_id = veh.value;
+        const aplicadas = new Set(rows.flatMap(r => (r.nocList || []).map(n => n.fingerprint)));
+        pl.noc_release = [...new Set(rows.flatMap(r => r.nocLiberarAlPublicar || []))].filter(fp => !aplicadas.has(fp));
         pl.financing = this.financingPayload(rows); // snapshot de financiación propia (plan real) al publicar
-        pl.stops.forEach((st, i) => { if (rows[i].nocApplied > 0) { st.noc = rows[i].nocList; st.merchandise_amount = Math.max(0, Math.round(((st.merchandise_amount || 0) - rows[i].nocApplied) * 100) / 100); } });
+        pl.stops.forEach((st, i) => { if (rows[i].nocApplied > 0) { const n = Money.net(rows[i]); st.noc = rows[i].nocList; st.merchandise_amount = n.main || 0; st.shipping_fee = n.ship || 0; } });   // = PDF
         pl.stops.forEach((st, i) => { st.bultos = rows[i].bultos; });
         const cols = tpl ? tpl.columns : null;
         pl.template = tpl ? { template_id: tpl.id, version: tpl.version, carrier_id: carrier.id, columns: cols } : null;
@@ -1642,14 +1690,14 @@ const Publisher = {
           const r = await b.dispatchExternal(pl);
           RouteStore.published = { id: r.id, number: r.number, at: r.dispatched_at || r.completed_at || r.published_at, carrier: carrier.name, responsable: '', mode: 'EXTERNAL' };
           RouteStore.log({ tipo: 'hoja despachada a transporte tercerizado', numero: r.number, transportista: carrier.name, version: r.version || 1 }); await RouteStore.flush();
-          m.remove(); toast('Hoja ' + r.number + ' despachada a ' + carrier.name + ' · registrada en informes.'); SheetTabs.render();
+          m.remove(); toast('Hoja ' + r.number + ' despachada a ' + carrier.name + ' · registrada en informes.' + (avisos.length ? ' · ' + avisos.join(' · ') : '')); SheetTabs.render();
           await this.afterPublish(r, pl.pdf_model, false); await this.render();
           const pb = document.getElementById('btnPrint'); if (pb) pb.click();
         } else {
           const r = await b.publish(pl);
           RouteStore.published = { id: r.id, number: r.number, at: r.published_at, carrier: carrier.name, responsable: (resp.find(u => u.id === r.responsable_id) || {}).full_name || '', mode: 'APP' };
           RouteStore.log({ tipo: 'hoja publicada', numero: r.number }); await RouteStore.flush();
-          m.remove(); toast('Hoja ' + r.number + ' publicada · disponible en tiempo real para ' + RouteStore.published.responsable); SheetTabs.render();
+          m.remove(); toast('Hoja ' + r.number + ' publicada · disponible en tiempo real para ' + RouteStore.published.responsable + (avisos.length ? ' · ' + avisos.join(' · ') : '')); SheetTabs.render();
           await this.afterPublish(r, pl.pdf_model, true); this.render();
         }
       } catch (e) {
@@ -1658,6 +1706,11 @@ const Publisher = {
         // Reserva huérfana (pedidos reservados por este borrador que NO están en ninguna parada): el servidor no los publica en silencio.
         const inSheet = new Set(RouteStore.rows.filter(r => r.sale).flatMap(r => RouteStore.stopOrders(r)));
         const free = orf.filter(x => !inSheet.has(x));
+        if ((free.length || /NOC_PISO/.test(msg)) && !m._autoRetry) {   // UN CLIC: se resuelve sin pedirle nada al operario y se reintenta una vez
+          m._autoRetry = true;
+          try { if (free.length) { await (window.OKD_BRIDGE && window.OKD_BRIDGE.orders).release(RouteStore.sheetId, free); RouteStore.log({ tipo: 'reservas sobrantes liberadas al publicar', pedidos: free.join(', ') }); }
+                er.hidden = true; ev.target.disabled = false; m._accion = null; ev.target.click(); return; } catch (x) { }   // el reintento es la MISMA acción
+        }
         if (free.length) {
           er.innerHTML = 'Hay pedidos reservados por este borrador que no están en la hoja: <b>' + esc(free.join(', ')) + '</b>. No se publicó nada. <button class="btn soft" type="button" id="pubFreeOrf">LIBERARLOS Y REINTENTAR</button>';
           er.querySelector('#pubFreeOrf').onclick = async () => {
@@ -1940,7 +1993,7 @@ function setManualAmount(row, raw) {
   row.manualBase = row.calc ? row.calc.suggested : null;
   const ok = v != null && Number.isFinite(Number(v)) && Number(v) >= 0;
   const had = !!row.saldoRevisado;
-  row.saldoRevisado = ok ? { amount: Number(v), at: new Date().toISOString() } : null;
+  row.saldoRevisado = ok ? { amount: Number(v), operador_id: window.OKD_ME?.id, at: new Date().toISOString() } : null;
   if (ok && !had) RouteStore.log({ tipo: 'saldo revisado por importe manual', pedido: row.mainOrder, importe: Number(v) });
   Money.apply(row);
   return ok;
@@ -2885,6 +2938,7 @@ const UI = {
     const fav = c && c.favorTotal > 0.004 ? c.favor : [];
     const pend = c && c.oldPending && c.oldPending.length ? (c.movements || []).filter(m => m.cat === 'old' && !m.decision) : [];
     const sum = '<div class="dsum">' +
+      (st.issues.some(i => SALDO_AUSENTE.has(i.code)) ? '<div class="wide"><b>Revisá el importe a cobrar</b>El informe no permite verificar el saldo. Confirmá si el importe es correcto o corregilo en Revisar.</div>' : '') +
       '<div><span>Mercadería</span><b>' + (p.main == null ? '—' : ars(p.main)) + '</b></div>' +
       (row.hasShip ? '<div><span>Envío</span><b>' + (p.ship == null ? '—' : ars(p.ship)) + '</b></div>' : '') +
       '<div class="t"><span>Total a cobrar</span><b>' + (row.monto == null ? 'PENDIENTE' : ars(row.monto)) + '</b></div>' +

@@ -556,6 +556,22 @@ export const DemoAdmin = {
         cancel_reason: a.cancel_reason || null, cancelled_at: a.cancelled_at || null, _rank: rank[a.reconciliation_status] == null ? 3 : rank[a.reconciliation_status] };
     }).sort((x, y) => x._rank - y._rank);
   },
+  async nocSheetFloors(p) { return this._floorsSync(p); },
+  _floorsSync(p, dentroDeLaPublicacion) {   // = noc_sheet_floors: en la demo los pisos los provee db.qaFloors (el cálculo real se prueba contra la base)
+    if (!dentroDeLaPublicacion) this._refresh();   // dentro de publishRoute NO se relee la base (= misma transacción del servidor)
+    const F = this.db.qaFloors || {};
+    // eslint-disable-next-line no-undef
+    const RS = typeof RouteStore !== 'undefined' ? RouteStore : null, rows = RS && RS.sheetId === p.sheet_key ? RS.rows : [];   // = route_drafts.content.rows
+    return (p.stops || []).map((st, i) => { let fm = 0, fs = 0;
+      for (const o of (st.order_numbers || [])) { const f = F[String(o)]; if (f == null) continue; const v = typeof f === 'object' ? f.v : f, ship = String(o) === String(st.ship_order);
+        // = servidor: la excepción de financiación + «Mercadería cobrada» se verifica POR PEDIDO (su fila y su plan), nunca por la primera fila de la parada
+        const rw = rows.find(r => String(ship ? r.shipOrder : r.mainOrder) === String(o)) || {};
+        if (ship) fs += v; else if (!(typeof f === 'object' && f.fin && rw.cobradoMain === 'Sí')) fm += v; }
+      return { i, floor_main: fm, floor_ship: fs, fuentes: [], desconocidos: [] }; });
+  },
+  // = noc_check_publication: dentro de la publicación, nunca por debajo de un piso calculable
+  _qaCheckFloors(p) { const F = this.db.qaFloors || {}; for (const st of (p.stops || [])) { let fm = 0, fs = 0; { const x = this._floorsSync({ sheet_key: p.sheet_key, stops: [st] }, true)[0]; fm = x.floor_main; fs = x.floor_ship; }
+      if (Math.round((st.merchandise_amount || 0) * 100) < Math.round(fm * 100) || Math.round((st.shipping_fee || 0) * 100) < Math.round(fs * 100)) { const e = new Error('NOC_PISO: pedido ' + (st.order_numbers || []).join(', ') + ' por debajo del saldo exigible'); e.code = 'NOC_PISO'; throw e; } } },
   async releaseCreditNote(sheetKey, fp) { this._refresh(); const me = await this.me(); this._need(me, 'routes.create'); this._draft(sheetKey, me, false); const k = this._nocRelease(a => a.sheet_key === sheetKey && a.fingerprint === fp, 'deshacer', me); this._save(); return k; },
   // ===== Financiación propia: plan del cliente persistido (mismas reglas que las funciones SQL de RC2.1b) =====
   _finFreq(parts) {

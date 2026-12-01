@@ -287,6 +287,8 @@ export class DemoApi {
     if (!hasPerm(me, 'routes.publish')) throw err('FORBIDDEN', 'FORBIDDEN', 403);
     const draft = this._draft(p.sheet_key, me, true, false);   // mismo control de borrador que publishRoute
     if (draft.status === 'PUBLICADA') return (this.db.routes2 || []).find(r => r.id === draft.route_id);   // reintento
+    if (this._qaCheckFloors) this._qaCheckFloors(p);   // = noc_check_publication (también enganchado en dispatch_external_route)
+    this._orphanCheck(p.sheet_key, [...new Set((p.stops || []).flatMap(st => (st.order_numbers || []).map(String)))]);   // = dispatch_external_route: reservas sobrantes (captura 17:06)
     const carrier = this._carriers().find(c => c.id === p.carrier_id && c.active !== false);
     if (!carrier) throw err('BAD_CARRIER: elegí el transportista', 'BAD_CARRIER', 400);
     if (carrier.kind !== 'EXTERNO' || carrier.report_group === 'CRISTIAN_TORRES') throw err('NOT_EXTERNAL_DISPATCH: este transportista usa PUBLICAR HOJA', 'NOT_EXTERNAL_DISPATCH', 400);
@@ -295,13 +297,14 @@ export class DemoApi {
     const code = carrier.sequence_code || SEQ_CODE[carrier.id]; this.db.sequences = this.db.sequences || {}; const n = this.db.sequences[code] = (this.db.sequences[code] || 0) + 1;
     const r = { id: 'rt-' + (++this.db.seq) + '-' + Date.now().toString(36), number: code + '-' + String(n).padStart(6, '0'), carrier_id: carrier.id, carrier_name: carrier.name,
       responsable_id: null, responsable_name: null, operational_status: 'COMPLETADA', status: 'COMPLETADA', dispatch_mode: 'EXTERNAL', dispatched_at: now, dispatched_by: me.id,
-      sheet_key: p.sheet_key, published_at: now, published_by: me.id, completed_at: now, version: 1, approval_status: 'NO_REQUERIDA', events: [],
+      sheet_key: p.sheet_key, published_at: now, published_by: me.id, completed_at: now, version: 1, approval_status: 'NO_REQUERIDA', events: [], sheet_snapshot: p,   // = publishRoute: la hoja despachada conserva el payload (PDF/Excel/pantalla) que envió el Constructor
       stops: p.stops.map((x, i) => ({ id: 'st-' + this.db.seq + '-' + i, seq: i + 1, sequence_number: i + 1, provenance: 'DESPACHO', stop_type: x.stop_type || 'PEDIDO', client_name: x.client_name,
         address: x.address, order_numbers: x.order_numbers || [], merchandise_amount: x.merchandise_amount ?? null, shipping_fee: x.shipping_fee ?? null, bultos: x.bultos ?? null,
         task: x.task || 'ENTREGA', outcome: 'PENDIENTE', collection_status: 'PENDIENTE' })) };
     (this.db.routes2 = this.db.routes2 || []).push(r);
     Object.assign(draft, { status: 'PUBLICADA', route_id: r.id, updated_at: now });
     Object.entries(this.db.reservations || {}).filter(([o, x]) => x.sheet_key === p.sheet_key && ords.includes(o)).forEach(([, x]) => { x.status = 'PUBLICADA'; x.route_id = r.id; x.number = r.number; });
+    if (this._nocConsume) this._nocConsume(a => a.sheet_key === p.sheet_key, Object.assign(r, { sheet_key: p.sheet_key }), me);   // = disparador del borrador PUBLICADA (también en el despacho externo)
     this._audit(me, 'ROUTE_DISPATCHED_EXTERNAL', r.id, null, { number: r.number, carrier: carrier.id });
     this._save(); return r;
   }
@@ -310,6 +313,7 @@ export class DemoApi {
     if (!hasPerm(me, 'routes.publish')) throw err('No tenés permiso para publicar.', 'FORBIDDEN', 403);
     const R = this.db.routes2 = this.db.routes2 || [];
     const draft = this._draft(p.sheet_key, me, true, false);
+    if (this._qaCheckFloors && draft.status !== 'PUBLICADA') this._qaCheckFloors(p);   // = noc_check_publication del servidor
     if (draft.status === 'PUBLICADA') return R.find(r => r.id === draft.route_id); // reintento
     { const F = this.db.financialRules || [{ version: 1 }], cur = F[F.length - 1].version, v = p.rules_version; // obligatorio y EXACTO (como el servidor)
       if (v == null || v === '') throw err('RULES_REQUIRED: la hoja debe calcularse con la versión vigente de las reglas financieras (v' + cur + ')', 'RULES_REQUIRED', 409);

@@ -67,20 +67,19 @@ async def main():
             await pg.evaluate('()=>{ window.__nocMode={"0020-00000903":"fail","0020-00000905":"fail"}; }')
             await open_publish(pg); s1 = await pg.evaluate(STATE); sent1 = await pg.evaluate('()=>window.__nocSent.map(x=>x.amount)')
             r3, r5 = row(s1, '0020-00000903'), row(s1, '0020-00000905')
-            res('DEC-01 error de red: las dos NOC quedan PENDIENTES con REINTENTAR, controles habilitados y PUBLICAR bloqueado; importe enviado exacto (300,50 / 1.234,56)',
+            res('DEC-01 error de red: las dos NOC quedan PENDIENTES con REINTENTAR y controles habilitados; PUBLICAR sigue HABILITADO (un clic: se publicaría sin ellas) con aviso; importe enviado exacto (300,50 / 1.234,56)',
                 r3.get('state') == 'failed' and r5.get('state') == 'failed' and r3.get('retry') and r5.get('retry') and r3.get('okDisabled') is False and r3.get('noDisabled') is False
-                and not s1['go'] and s1['wait'] and sorted(sent1) == [300.5, 1234.56] and r3.get('field') == '300,50' and r5.get('field') == '1.234,56', {'s': s1, 'enviado': sent1})
+                and s1['go'] and s1['wait'] and sorted(sent1) == [300.5, 1234.56] and r3.get('field') == '300,50' and r5.get('field') == '1.234,56', {'s': s1, 'enviado': sent1})
             # (2) REINTENTAR con respuesta DEMORADA e intento de publicar mientras tanto
             await pg.evaluate('()=>{ window.__nocMode={"0020-00000903":2500,"0020-00000905":"fail"}; }')
             await pg.locator('.nocrow[data-comp*="0020-00000903"] [data-nocretry]').click(); await pg.wait_for_timeout(300)
             s2a = await pg.evaluate(STATE)
-            await pg.evaluate('()=>{ const g=document.getElementById("pubGo"); window.__pubTry = g.onclick({target:g}); }')   # intento de publicar en plena demora
             await pg.wait_for_timeout(900)
             mid = await pg.evaluate(f'()=>{{const d=JSON.parse(localStorage.getItem("okd_online_demo_v2")); return !!(d.routes2||[]).find(x=>x.sheet_key==="{sid}")}}')
             await pg.wait_for_timeout(3200); s2b = await pg.evaluate(STATE)
             after = await pg.evaluate(f'()=>{{const d=JSON.parse(localStorage.getItem("okd_online_demo_v2")); return !!(d.routes2||[]).find(x=>x.sheet_key==="{sid}")}}')
-            res('DEC-02 respuesta demorada: PUBLICAR bloqueado mientras se aplica; el intento de publicar espera y NO publica con otra NOC sin resolver', row(s2a, '0020-00000903').get('state') == 'pending'
-                and not s2a['go'] and not mid and not after and s2b['err'] and 'pendientes' in s2b['err'], {'durante': row(s2a, '0020-00000903'), 'publicada_durante': mid, 'publicada_despues': after, 'err': s2b['err']})
+            res('DEC-02 respuesta demorada: PUBLICAR deshabilitado SOLO mientras la nota se está aplicando; nada se publica durante la espera', row(s2a, '0020-00000903').get('state') == 'pending'
+                and not s2a['go'] and not mid and not after, {'durante': row(s2a, '0020-00000903'), 'publicada_durante': mid, 'publicada_despues': after, 'err': s2b['err']})
             n3 = await pg.evaluate(NOCAPP, '72003')
             res('DEC-03 reintento exitoso: NOC $300,50 aplicada automáticamente con el importe exacto (no 3005)', row(s2b, '0020-00000903').get('state') == 'applied' and n3 == 300.5
                 and 'APLICADA AUTOMÁTICAMENTE' in row(s2b, '0020-00000903').get('txt', ''), {'nocApplied': n3, 'fila': row(s2b, '0020-00000903')})
