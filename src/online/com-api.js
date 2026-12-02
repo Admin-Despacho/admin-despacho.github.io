@@ -263,7 +263,7 @@ export const DemoCom = {
       // = servidor V5: SIEMPRE capital IDENTIFICADO con cobertura parcial (el mes no puede demostrarse completo); nunca total mensual ni $0 certificado; SIN piso ni techo
       const aprob = (c.requests || []).filter(r => r.client_id === clientId && r.kind === 'FINANCIACION' && ['APROBADA', 'APROBADA_MOD'].includes(r.status) && r.decided_at && r.decided_at <= ahora && ymd(new Date(r.decided_at)) >= p0 && ymd(new Date(r.decided_at)) <= p1).map(r => ({ numero: r.number, estado: r.status, pedido: r.order_ref || null, decidida: r.decided_at }));
       const faltas = [cov.falta, ver.length ? 'a verificar: ' + ver.map(o => o.comprobante + ' (' + o.motivo + ')').join('; ') : null].filter(Boolean);
-      return { ...fb, status: 'COBERTURA_PARCIAL', identificado: tot, ops: ok, a_verificar: ver, aprobaciones_del_periodo: aprob, coverage: cov,
+      return { ...fb, status: 'COBERTURA_PARCIAL', identificado: tot, referencia_comercial: tot > 0 ? { piso_pct: s.floor_pct, techo_pct: s.ceiling_pct, piso: r2(tot * s.floor_pct / 100), techo: r2(tot * s.ceiling_pct / 100) } : null, ops: ok, a_verificar: ver, aprobaciones_del_periodo: aprob, coverage: cov,
         resumen: tot > 0 ? 'Financiación identificada en ' + mes.split(' de ')[0] + ': ' + ars(tot) + ' · cobertura parcial' : 'Sin financiación identificada en las cargas disponibles',
         detail: 'No es un total mensual verificable: ' + faltas.join('; ') + '.', source: 'Carga diaria de Depósito: ventas en cuotas del «Saldo comprobante» y pedidos del «Informe de pedidos»' }; }
     const m1 = addMonths(monthStart(ymd(new Date())), -1), ms = Array.from({ length: s.kpi_months }, (_, i) => addMonths(m1, i - s.kpi_months + 1));

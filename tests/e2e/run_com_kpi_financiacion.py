@@ -74,21 +74,21 @@ async def main():
                 pg = await (await b.new_context(viewport={'width': 1280, 'height': 1000}, locale='es-AR', timezone_id='America/Argentina/Mendoza')).new_page()
                 await pg.goto(f'http://127.0.0.1:{dp.PORT}/'); await pg.evaluate('()=>localStorage.clear()')
                 await dp.login(pg, 'comercial.montecaseros@okdespacho.demo'); await pg.wait_for_selector('#cSearch', timeout=20000)
-                PARC = lambda k: k and k['estado'] == 'COBERTURA_PARCIAL' and 'Techo sugerido' not in k['txt'] and 'Piso' not in k['txt'] and not k['importe'] and 'no permiten demostrar que el mes esté completo' in k['txt']
+                PARC = lambda k: k and k['estado'] == 'COBERTURA_PARCIAL' and 'Techo sugerido' not in k['txt'] and (('Venta sugerida sobre el capital identificado' in k['txt']) == bool(k['ident'])) and not k['importe'] and 'no permiten demostrar que el mes esté completo' in k['txt']
                 ident = lambda info, monto: 'Financiación identificada en ' + info['mes'].split(' de ')[0] + ': $' + monto + ' · cobertura parcial'
                 info, k = await ver(pg, 'ventana', []); await guardar(pg, 'parcial_con_importe', k)
-                res('KF-01 cargas diarias habituales (ventana completa, ventas canceladas): el mes NO puede demostrarse completo → «' + ident(info, '400.000,00') + '» (plan en 3 cuotas UNA vez + NDP ya cancelada; la venta común no suma), SIN piso ni techo',
-                    PARC(k) and ident(info, '400.000,00') in k['txt'] and k['ident'] and '400.000' in k['ident'], k and k['txt'][:400])
+                res('KF-01 cargas diarias habituales (ventana completa, ventas canceladas): el mes NO puede demostrarse completo → «' + ident(info, '400.000,00') + '» (plan en 3 cuotas UNA vez + NDP ya cancelada; la venta común no suma), con referencia comercial',
+                    PARC(k) and ident(info, '400.000,00') in k['txt'] and k['ident'] and '400.000' in k['ident'] and '500.000,00' in k['txt'] and '600.000,00' in k['txt'], k and k['txt'][:400])
                 f = k['filas'] if k else []
                 res('KF-02 detalle CONCILIABLE: ' + fmt(info['f1']) + ' · pedido 55001 · plan 3 cuotas · $ 300.000 y ' + fmt(info['f2']) + ' · NDP 2 cuotas · $ 100.000',
                     len(f) == 2 and f[0][0] == fmt(info['f1']) and f[0][1] == '55001' and f[0][3] == '3' and '300.000' in f[0][4] and f[1][0] == fmt(info['f2']) and f[1][3] == '2' and '100.000' in f[1][4], f)
                 info, k = await ver(pg, 'ventana', ['duplicado'])
-                res('KF-03 un Excel YA CARGADO subido de nuevo y una carga FALLIDA posterior no cambian nada: sigue $ 400.000 identificados', PARC(k) and k['ident'] and '400.000' in k['ident'], k and k['txt'][:200])
+                res('KF-03 un Excel YA CARGADO subido de nuevo y una carga FALLIDA posterior no cambian nada: sigue $ 400.000 identificados', PARC(k) and k['ident'] and '400.000' in k['ident'] and '500.000,00' in k['txt'] and '600.000,00' in k['txt'], k and k['txt'][:200])
                 info, k = await ver(pg, '31', [])
-                res('KF-04 31 archivos DISTINTOS subidos después del cierre: «' + ident(info, '400.000,00') + '», SIN piso ni techo', PARC(k) and ident(info, '400.000,00') in k['txt'], k and k['txt'][:300])
+                res('KF-04 31 archivos DISTINTOS subidos después del cierre: «' + ident(info, '400.000,00') + '», con referencia comercial', PARC(k) and ident(info, '400.000,00') in k['txt'], k and k['txt'][:300])
                 info, k = await ver(pg, 'ventana', ['aparente'])
                 res('KF-05 cuotas en cargas válidas pero NUNCA juntas: «A verificar (no suma)» con el motivo; el capital identificado sigue en $ 400.000',
-                    PARC(k) and len(k['av']) == 1 and 'FAC [A] 0001-00000204' in k['av'][0][1] and 'ninguna carga conservada contiene dos de sus cuotas juntas' in k['av'][0][4] and k['ident'] and '400.000' in k['ident'], {'av': k and k['av'], 'ident': k and k['ident']})
+                    PARC(k) and len(k['av']) == 1 and 'FAC [A] 0001-00000204' in k['av'][0][1] and 'ninguna carga conservada contiene dos de sus cuotas juntas' in k['av'][0][4] and k['ident'] and '400.000' in k['ident'] and '500.000,00' in k['txt'] and '600.000,00' in k['txt'], {'av': k and k['av'], 'ident': k and k['ident']})
                 info, k = await ver(pg, 'ventana', [], 'OTRO'); await guardar(pg, 'parcial_sin_financiacion', k)
                 res('KF-06 cliente SIN financiación identificada: «Sin financiación identificada en las cargas disponibles» (nunca $ 0 certificado)', PARC(k) and 'Sin financiación identificada en las cargas disponibles' in k['txt'] and not k['ident'], k and k['txt'][:200])
                 info, k = await ver(pg, 'ventana', ['siguiente'], 'OTRO')

@@ -7,7 +7,7 @@ const VER = process.argv[2] || 'v5';
 const MIG = { v3: 'QA/kpi_fin/v3_referencia.sql', v4: 'QA/kpi_fin/v4_referencia.sql', v5: 'propuestas/comercial/20261202000500_comercial_kpi_financiacion_otorgada_v5.sql' }[VER];
 const OP = 'e0000000-0000-0000-0000-000000000006', COM = 'c0000000-0000-0000-0000-0000000000c1', APR = 'c0000000-0000-0000-0000-0000000000a2', ADM = 'e0000000-0000-0000-0000-00000000000a';
 const R = []; const res = (n, ok, d = '') => { R.push({ n, ok: !!ok, d: typeof d === 'string' ? d : JSON.stringify(d) }); };
-const B = await base({ dir: (process.env.OKD_PGDIR || '/tmp') + '/okd-kpifin4', aplicar: VER === 'v5' ? [MIG, 'propuestas/comercial/20261202000600_kpi_consulta_rapida.sql'] : [MIG] });
+const B = await base({ dir: (process.env.OKD_PGDIR || '/tmp') + '/okd-kpifin4', aplicar: VER === 'v5' ? [MIG, 'propuestas/comercial/20261202000600_kpi_consulta_rapida.sql', 'propuestas/comercial/20261202000700_kpi_observacion_comercial.sql'] : [MIG] });
 const q = async (s, a = []) => (await B.c.query(s, a)).rows;
 const dv = b => { const w = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]; const s = w.reduce((t, x, i) => t + x * Number(b[i]), 0); const v = 11 - s % 11; return v === 11 ? 0 : v === 10 ? 9 : v; };
 const cuit = b => b + dv(b);
@@ -70,6 +70,7 @@ try {
     await q("set statement_timeout = '3s'");
     const start = performance.now();
     const financ = await kpi(FIN, '2026-11-21 12:00-03');
+    res('Referencia comercial sobre capital identificado', financ.referencia_comercial?.piso === 750000 && financ.referencia_comercial?.techo === 900000, financ.referencia_comercial);
     res('Consulta con 14.000 pedidos dentro del límite de 3 segundos', financ.identificado === 600000, Math.round(performance.now() - start) + ' ms');
   }
   // ===== O-01 · solicitud de NOVIEMBRE (consulta al 21/11): $600.000 identificados en OCTUBRE, una sola vez =====

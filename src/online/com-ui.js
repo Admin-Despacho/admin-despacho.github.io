@@ -56,15 +56,18 @@ function kpiFinBox(k, amount, compact) {
   const tabla = '<table class="kpi-fin" data-kpi-detalle><thead><tr><th>Fecha</th><th>Pedido</th><th>Comprobante</th><th>Cuotas</th><th style="text-align:right">Importe otorgado</th></tr></thead><tbody>' +
     (ops.length ? ops.map(o => '<tr><td>' + fecha(o.fecha) + '</td><td>' + (o.pedido ? esc(o.pedido) : '<span class="micro">' + (o.pedidos_ambiguos ? 'ambiguo: ' + esc(o.pedidos_ambiguos.join(', ')) : 'no figura en el informe de pedidos') + '</span>') + '</td><td>' + esc(o.comprobante) + '</td><td>' + esc(o.cuotas) + '</td><td style="text-align:right">' + money(o.importe) + '</td></tr>').join('')
       : '<tr><td colspan="5" class="micro">Sin financiación propia otorgada en el período (' + fecha(k.period && k.period.from) + ' al ' + fecha(k.period && k.period.to) + ').</td></tr>') +
-    '</tbody><tfoot><tr><td colspan="4"><b>Total</b></td><td style="text-align:right"><b>' + money(k.amount) + '</b></td></tr></tfoot></table>' +
+    '</tbody><tfoot><tr><td colspan="4"><b>Total</b></td><td style="text-align:right"><b>' + money(k.identificado ?? k.amount) + '</b></td></tr></tfoot></table>' +
     (ap.length ? '<p class="micro" style="margin:6px 0 0">Aprobaciones del período que no suman (sin otorgamiento registrado): ' + ap.map(x => esc(x.numero) + (x.pedido ? ' · pedido ' + esc(x.pedido) : '')).join(', ') + '</p>' : '');
   // COBERTURA PARCIAL (V3): capital IDENTIFICADO separado de la cobertura; las operaciones «A verificar» se muestran pero NO suman; SIN piso ni techo
   const av = k.a_verificar || [], tablaAV = av.length ? '<p class="micro" style="margin:8px 0 2px"><b>A verificar (no suma)</b></p><table class="kpi-fin" data-kpi-averificar><thead><tr><th>Fecha</th><th>Comprobante</th><th>Cuotas</th><th style="text-align:right">Importe original</th><th>Motivo</th></tr></thead><tbody>' +
     av.map(o => '<tr><td>' + fecha(o.fecha) + '</td><td>' + esc(o.comprobante) + '</td><td>' + esc(o.cuotas) + '</td><td style="text-align:right">' + money(o.importe) + '</td><td class="micro">' + esc(o.motivo || '') + '</td></tr>').join('') + '</tbody></table>' : '';
+  const ref = k.referencia_comercial;
+  const importe = n => '$ ' + Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const observacion = ref ? '<p class="kpi-message"><b>Venta sugerida sobre el capital identificado</b><br>Piso (' + esc(String(ref.piso_pct)) + '%): ' + importe(ref.piso) + ' · Techo (' + esc(String(ref.techo_pct)) + '%): ' + importe(ref.techo) + '</p>' : '';
   if (k.status === 'COBERTURA_PARCIAL') return '<div class="quick-kpi" data-kpi-base="FINANCIACION_OTORGADA" data-kpi-estado="COBERTURA_PARCIAL">' + head +
     '<div class="kpi-message kpi-warn" data-kpi-resumen>' + esc(k.resumen || '') + '</div>' +
     (Number(k.identificado) > 0 ? '<div class="kpi-twovalues"><div><span class="micro">Capital identificado · cobertura parcial</span><strong data-kpi-identificado>' + money(k.identificado) + '</strong></div></div>' : '') +
-    '<p class="micro" style="margin:6px 0 0" data-kpi-falta>' + esc(k.detail || '') + '</p>' +
+    observacion + '<p class="micro" style="margin:6px 0 0" data-kpi-falta>' + esc(k.detail || '') + '</p>' +
     (ops.length ? (compact ? '<details class="kpi-fin-det"><summary class="micro">Detalle identificado (' + ops.length + ')</summary>' + tabla + '</details>' : tabla) : '') + tablaAV + carg + pie + '</div>';
   if (k.status !== 'OK') return '<div class="quick-kpi" data-kpi-base="FINANCIACION_OTORGADA">' + head + '<div class="kpi-message kpi-warn">' + esc(k.status === 'PENDIENTE_IMPORTACION' ? 'Datos insuficientes / pendiente de importación.' : (k.detail || 'Sin datos verificables.')) + '</div>' + carg + pie + '</div>';
   return '<div class="quick-kpi" data-kpi-base="FINANCIACION_OTORGADA">' + head +
