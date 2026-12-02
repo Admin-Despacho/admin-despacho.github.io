@@ -7,7 +7,7 @@ const VER = process.argv[2] || 'v5';
 const MIG = { v3: 'QA/kpi_fin/v3_referencia.sql', v4: 'QA/kpi_fin/v4_referencia.sql', v5: 'propuestas/comercial/20261202000500_comercial_kpi_financiacion_otorgada_v5.sql' }[VER];
 const OP = 'e0000000-0000-0000-0000-000000000006', COM = 'c0000000-0000-0000-0000-0000000000c1', APR = 'c0000000-0000-0000-0000-0000000000a2', ADM = 'e0000000-0000-0000-0000-00000000000a';
 const R = []; const res = (n, ok, d = '') => { R.push({ n, ok: !!ok, d: typeof d === 'string' ? d : JSON.stringify(d) }); };
-const B = await base({ dir: (process.env.OKD_PGDIR || '/tmp') + '/okd-kpifin4', aplicar: [MIG] });
+const B = await base({ dir: (process.env.OKD_PGDIR || '/tmp') + '/okd-kpifin4', aplicar: VER === 'v5' ? [MIG, 'propuestas/comercial/20261202000600_kpi_consulta_rapida.sql'] : [MIG] });
 const q = async (s, a = []) => (await B.c.query(s, a)).rows;
 const dv = b => { const w = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]; const s = w.reduce((t, x, i) => t + x * Number(b[i]), 0); const v = 11 - s % 11; return v === 11 ? 0 : v === 10 ? 9 : v; };
 const cuit = b => b + dv(b);
@@ -63,6 +63,15 @@ try {
   L.dic01 = await cargar('OBL-1201', '2026-12-01 06:00-03', [...relleno('2026-06-01', '2026-11-30'), ...otraVenta(), ...financiacion(0), ...tarde(150000)]);
   L.dic02 = await cargar('OBL-1202', '2026-12-02 07:00-03', [...relleno('2026-06-01', '2026-12-01'), ...otraVenta(), ...financiacion(0), ...tarde(150000)]);   // ya trae emisiones del 01/12
   const sinPiso = k => k.status === 'COBERTURA_PARCIAL' && k.floor === undefined && k.ceiling === undefined && k.amount === undefined;
+  if (VER === 'v5') {
+    const [{id}] = await q("insert into public.noc_order_imports(file_hash,imported_at,imported_by) values(repeat('a',64),'2026-10-01',$1) returning id", [OP]);
+    await q(`insert into public.noc_order_invoices select $1, n::text, array['FAC [A] 0080-' || lpad(n::text,8,'0')] from generate_series(1,14000) n`, [id]);
+    await q('analyze public.noc_order_invoices');
+    await q("set statement_timeout = '3s'");
+    const start = performance.now();
+    const financ = await kpi(FIN, '2026-11-21 12:00-03');
+    res('Consulta con 14.000 pedidos dentro del límite de 3 segundos', financ.identificado === 600000, Math.round(performance.now() - start) + ' ms');
+  }
   // ===== O-01 · solicitud de NOVIEMBRE (consulta al 21/11): $600.000 identificados en OCTUBRE, una sola vez =====
   const k1 = await kpi(FIN, '2026-11-21 10:00-03'), o1 = (k1.ops || []).filter(o => o.comprobante === OPF);
   res('O-01 [regla ya probada] solicitud de NOVIEMBRE (21/11): $600.000 (3 cuotas de $200.000, emitida el 10/10, repetida en 7 cargas, CANCELADA el 20/11) se imputan a OCTUBRE UNA vez: «Financiación identificada en octubre: $600.000,00 · cobertura parcial», sin piso ni techo',

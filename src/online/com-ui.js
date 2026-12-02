@@ -315,7 +315,7 @@ async function mount(api, me, host) {
         : '<div class="note warn"><b>CLIENTE NO ENCONTRADO.</b> Pedí a Administración que lo incorpore o corrija en el padrón (Panel General → Padrón de clientes). No cargues datos a mano.</div>';
       box.querySelectorAll('[data-cli]').forEach(b => b.onclick = async () => {
         const c = L[+b.dataset.cli]; st.client = c; inp.value = c.razon_social; box.innerHTML = ''; $('#cCuit').value = docLabel(c);
-        if (st.type === 'FINANCIACION') { try { st.kpi = await api.comKpi(c.id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } st.kpi = { status: 'SIN_HISTORIAL', detail: errMsg(e) }; } sched(); }
+        if (st.type === 'FINANCIACION') { try { st.kpi = await api.comKpi(c.id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } st.kpi = { base: 'FINANCIACION_OTORGADA', status: 'ERROR_CONSULTA', detail: 'No se pudo consultar el importe de financiación del mes anterior.' }; } sched(); }
       });
     }
     // misma solicitud ⇒ mismo identificador de operación hasta que el servidor confirme: un reintento tras perder la respuesta no duplica
