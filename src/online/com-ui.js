@@ -45,8 +45,39 @@ const terms = (k, t) => !t ? '—' : k === 'FINANCIACION' ? finTerms(t)
   : 'Vence ' + dmy(t.due_date) + ' (' + t.days + ' días) · Emisor: ' + (t.issuer_is_client ? 'el mismo cliente' : esc(t.issuer_name)) + (t.issuer_cuit ? ' · CUIT ' + t.issuer_cuit : '');
 const head = (sub, title, desc, extra = '') => '<div class="heading"><div><div class="eyebrow">' + sub + '</div><h1>' + title + '</h1><p class="lead">' + desc + '</p></div>' + extra + '</div>';
 
+// KPI con base «financiación propia otorgada en el mes calendario anterior» (servidor: _com_kpi_raw · base FINANCIACION_OTORGADA)
+const fecha = d => d ? String(d).slice(8, 10) + '/' + String(d).slice(5, 7) + '/' + String(d).slice(0, 4) : '';
+function kpiFinBox(k, amount, compact) {
+  const lbl = k.label ? '<span class="provisional">' + esc(k.label) + '</span>' : '', tit = k.titulo || 'Financiación propia otorgada en el mes anterior';
+  const head = '<div class="row between"><span class="label">KPI ORIENTATIVO · ' + esc(tit.toUpperCase()) + '</span><span class="pill neutral">No bloquea solicitudes</span></div>' + lbl;
+  const pie = '<p class="micro" style="margin:7px 0 0">Fuente: ' + esc(k.source || 'ventas en cuotas del «Saldo comprobante» de Cianbox') + (k.last_update ? ' · actualizado ' + when(k.last_update) : '') + '. Una aprobación no suma: solo la financiación registrada por Cianbox.</p>';
+  const a = Number(amount) || 0, bad = a > k.ceiling, low = a > 0 && a < k.floor, ops = k.ops || [], ap = k.aprobaciones_del_periodo || [];
+  const carg = k.cargas && k.cargas.posterior_no_valida ? '<p class="micro" style="margin:6px 0 0">La carga del ' + when(k.cargas.posterior_no_valida.at) + ' quedó ' + (k.cargas.posterior_no_valida.estado === 'ERROR' ? 'con error' : 'incompleta') + ': se usan las cargas completas hasta ' + when(k.cargas.ultima_valida) + '.</p>' : '';
+  const tabla = '<table class="kpi-fin" data-kpi-detalle><thead><tr><th>Fecha</th><th>Pedido</th><th>Comprobante</th><th>Cuotas</th><th style="text-align:right">Importe otorgado</th></tr></thead><tbody>' +
+    (ops.length ? ops.map(o => '<tr><td>' + fecha(o.fecha) + '</td><td>' + (o.pedido ? esc(o.pedido) : '<span class="micro">' + (o.pedidos_ambiguos ? 'ambiguo: ' + esc(o.pedidos_ambiguos.join(', ')) : 'no figura en el informe de pedidos') + '</span>') + '</td><td>' + esc(o.comprobante) + '</td><td>' + esc(o.cuotas) + '</td><td style="text-align:right">' + money(o.importe) + '</td></tr>').join('')
+      : '<tr><td colspan="5" class="micro">Sin financiación propia otorgada en el período (' + fecha(k.period && k.period.from) + ' al ' + fecha(k.period && k.period.to) + ').</td></tr>') +
+    '</tbody><tfoot><tr><td colspan="4"><b>Total</b></td><td style="text-align:right"><b>' + money(k.amount) + '</b></td></tr></tfoot></table>' +
+    (ap.length ? '<p class="micro" style="margin:6px 0 0">Aprobaciones del período que no suman (sin otorgamiento registrado): ' + ap.map(x => esc(x.numero) + (x.pedido ? ' · pedido ' + esc(x.pedido) : '')).join(', ') + '</p>' : '');
+  // COBERTURA PARCIAL (V3): capital IDENTIFICADO separado de la cobertura; las operaciones «A verificar» se muestran pero NO suman; SIN piso ni techo
+  const av = k.a_verificar || [], tablaAV = av.length ? '<p class="micro" style="margin:8px 0 2px"><b>A verificar (no suma)</b></p><table class="kpi-fin" data-kpi-averificar><thead><tr><th>Fecha</th><th>Comprobante</th><th>Cuotas</th><th style="text-align:right">Importe original</th><th>Motivo</th></tr></thead><tbody>' +
+    av.map(o => '<tr><td>' + fecha(o.fecha) + '</td><td>' + esc(o.comprobante) + '</td><td>' + esc(o.cuotas) + '</td><td style="text-align:right">' + money(o.importe) + '</td><td class="micro">' + esc(o.motivo || '') + '</td></tr>').join('') + '</tbody></table>' : '';
+  if (k.status === 'COBERTURA_PARCIAL') return '<div class="quick-kpi" data-kpi-base="FINANCIACION_OTORGADA" data-kpi-estado="COBERTURA_PARCIAL">' + head +
+    '<div class="kpi-message kpi-warn" data-kpi-resumen>' + esc(k.resumen || '') + '</div>' +
+    (Number(k.identificado) > 0 ? '<div class="kpi-twovalues"><div><span class="micro">Capital identificado · cobertura parcial</span><strong data-kpi-identificado>' + money(k.identificado) + '</strong></div></div>' : '') +
+    '<p class="micro" style="margin:6px 0 0" data-kpi-falta>' + esc(k.detail || '') + '</p>' +
+    (ops.length ? (compact ? '<details class="kpi-fin-det"><summary class="micro">Detalle identificado (' + ops.length + ')</summary>' + tabla + '</details>' : tabla) : '') + tablaAV + carg + pie + '</div>';
+  if (k.status !== 'OK') return '<div class="quick-kpi" data-kpi-base="FINANCIACION_OTORGADA">' + head + '<div class="kpi-message kpi-warn">' + esc(k.status === 'PENDIENTE_IMPORTACION' ? 'Datos insuficientes / pendiente de importación.' : (k.detail || 'Sin datos verificables.')) + '</div>' + carg + pie + '</div>';
+  return '<div class="quick-kpi" data-kpi-base="FINANCIACION_OTORGADA">' + head +
+    '<div class="kpi-twovalues"><div><span class="micro">' + esc(tit) + ' · total mensual verificable</span><strong data-kpi-importe>' + money(k.amount) + '</strong></div><div style="text-align:right"><span class="micro">Techo sugerido · ' + k.ceiling_pct + '%</span><strong>' + money(k.ceiling) + '</strong></div></div>' +
+    '<div class="bar"><span style="width:' + Math.max(0, Math.min(100, k.ceiling ? a / k.ceiling * 100 : 0)) + '%"></span></div>' +
+    '<div class="row between"><span class="micro">Piso ' + k.floor_pct + '%: ' + money(k.floor) + '</span><span class="micro">Solicitado: ' + money(a) + '</span></div>' +
+    (compact ? '' : '<div class="kpi-message ' + (bad ? 'kpi-warn' : 'kpi-ok') + '">' + (bad ? 'Por encima del techo recomendado. Se envía igualmente a aprobación.' : low ? 'Por debajo del piso recomendado. Se puede solicitar igualmente.' : 'Dentro de la banda recomendada. La aprobación corresponde a Gerencia.') + '</div>') +
+    (k.coverage && k.coverage.covered && k.coverage.ventana ? '<p class="micro" style="margin:6px 0 0" data-kpi-certifica>Total verificado con el Saldo comprobante cargado el ' + fecha(k.coverage.cargada) + ': contiene las emisiones del ' + fecha(k.period && k.period.from) + ' al ' + fecha(k.period && k.period.to) + ' día por día, incluidas las ventas canceladas.</p>' : '') +
+    (compact ? '<details class="kpi-fin-det"><summary class="micro">Detalle para conciliar (' + ops.length + ' operación' + (ops.length === 1 ? '' : 'es') + ')</summary>' + tabla + '</details>' : tabla) + carg + pie + '</div>';
+}
 function kpiBox(k, amount, compact) {
   if (!k || k.status === 'NO_APLICA') return '';
+  if (k.base === 'FINANCIACION_OTORGADA') return kpiFinBox(k, amount, compact);   // las solicitudes anteriores conservan su KPI guardado con la base vieja
   const lbl = k.label ? '<span class="provisional">' + esc(k.label) + '</span>' : '';
   if (!['OK', 'PARCIAL'].includes(k.status)) return '<div class="quick-kpi"><div class="row between"><span class="label">KPI ORIENTATIVO · PROMEDIO ' + (k.months_cfg || 3) + ' MESES</span><span class="pill neutral">No bloquea solicitudes</span></div>' + lbl +
     '<div class="kpi-message kpi-warn">' + esc(k.status === 'PENDIENTE_IMPORTACION' ? 'Datos insuficientes / pendiente de importación.' : (k.detail || 'SIN HISTORIAL SUFICIENTE')) + '</div>' +

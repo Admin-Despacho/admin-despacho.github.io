@@ -197,10 +197,10 @@ export const DemoCom = {
       if (r.san) { g.stats.saldo_anterior++; continue; }
       if (!cuitOk(cu)) { g.stats.sin_cuit++; continue; }
       const pre = String(r.comp || '').trim().slice(0, 3).toUpperCase(), cls = c.compTypes[pre] || null, amt = r.m ?? r.ve ?? null, key = cu + '|' + (r.n || String(r.comp).toUpperCase().replace(/[\s[\]\-_.()]/g, '')) + '|' + (r.q || (r.due ? 'V' + r.due : '-'));   // WORK-K02: parte = cuota o vencimiento
-      const d = c.docs[key];
-      if (!d) { c.docs[key] = { key, cuit: cu, client_name: r.c, comp: r.comp, prefix: pre, class: cls, date: r.d || null, amount: amt, saldo: r.s, first: g.id, last: g.id, seen: 1, status: !cls ? 'SIN_CLASIFICAR' : amt == null ? 'SIN_IMPORTE' : !r.d ? 'SIN_FECHA' : 'OK' };
+      const d = c.docs[key]; if (r.d && (!g.date_max || r.d > g.date_max)) g.date_max = r.d; if (r.d && (!g.date_min || r.d < g.date_min)) g.date_min = r.d;   // = date_min/date_max: ventana de emisión del CONTENIDO
+      if (!d) { c.docs[key] = { key, cuit: cu, client_name: r.c, comp: r.comp, prefix: pre, class: cls, date: r.d || null, amount: amt, saldo: r.s, first: g.id, last: g.id, seen: 1, pres: [g.id], status: !cls ? 'SIN_CLASIFICAR' : amt == null ? 'SIN_IMPORTE' : !r.d ? 'SIN_FECHA' : 'OK' };
         g.stats.nuevos++; if (!cls) { g.stats.sin_clasificar++; c.issues.push({ kind: 'TIPO_SIN_CLASIFICAR', cuit: cu, doc_key: key, detail: { prefijo: pre }, status: 'ABIERTA' }); } }
-      else { g.stats.repetidos++; d.last = g.id; d.seen++; d.saldo = r.s;
+      else { g.stats.repetidos++; d.pres = [...new Set((d.pres || [d.first, d.last]).concat([g.id]))]; d.last = g.id; d.seen++; d.saldo = r.s;   // = com_sc_presencia
         if (d.amount !== amt || d.date !== (r.d || null)) { g.stats.conflictos++; d.status = 'CONFLICTO'; if (!c.issues.some(i => i.kind === 'IMPORTE_CAMBIADO' && i.doc_key === key)) c.issues.push({ kind: 'IMPORTE_CAMBIADO', cuit: cu, doc_key: key, detail: { antes: d.amount, ahora: amt }, status: 'ABIERTA' }); } }
     }
     g.done.push(meta.batch || 1); if (g.done.length >= g.batches) g.status = 'OK';
@@ -214,13 +214,58 @@ export const DemoCom = {
     for (let i = 1; i < inR.length; i++) if ((new Date(inR[i]) - new Date(inR[i - 1])) / 864e5 > gap) return false;
     return true;
   },
+  // = _com_fin_coverage V5: con los datos disponibles NINGÚN mes puede demostrarse completo (el Saldo comprobante no trae totales de control ni fecha
+  // de generación); se informa la base de lo identificado. Sin pedir archivos ni acciones.
+  _comFinCoverage(a, z, at) {
+    const c = this.db.com, f = d => d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4), lim = at || new Date().toISOString();
+    const ok = c.ingests.filter(i => i.kind === 'SC' && i.status === 'OK' && i.at <= lim).sort((x, y) => x.at < y.at ? 1 : -1), u = ok[0];
+    return { covered: false, cargas_validas: ok.length, ultima_carga: u ? { carga: u.id, cargada: ymd(new Date(u.at)), ventana: { desde: u.date_min || null, hasta: u.date_max || null } } : null,
+      falta: 'el Saldo comprobante de Cianbox no trae totales de control ni fecha de generación, así que las cargas no permiten demostrar que el mes esté completo; se muestra lo identificado en las cargas válidas subidas hasta el ' + (u ? f(ymd(new Date(u.at))) : '—') + ' y se actualiza solo con la carga diaria de Depósito' };
+  },
+  // = _com_fin_granted: VENTA en ≥2 cuotas vistas JUNTAS en una misma carga; importe original una vez; pedido desde las hojas publicadas
+  _comFinGranted(cuit, a, z) {   // = _com_fin_granted V5 (la demo consulta siempre «ahora»)
+    const c = this.db.com, g = {}, okIds = new Set(c.ingests.filter(i => i.kind === 'SC' && i.status === 'OK').map(i => i.id));
+    Object.values(c.docs).filter(d => d.cuit === cuit && d.class === 'VENTA' && ['FAC', 'NDP'].includes(d.prefix) && d.amount > 0 && (d.pres || [d.first, d.last]).some(x => okIds.has(x)))   // V3: cualquier carga válida que la contenga (primera, intermedia o última)
+      .forEach(d => { const k = d.key.split('|').slice(0, 2).join('|'); (g[k] = g[k] || []).push(d); });
+    const kc = s => { const m = String(s || '').toUpperCase().match(/(FAC|NDP)\s*\[([A-Z])\]\s*0*(\d{1,5})\s*-\s*0*(\d{1,9})/); return m ? m[1] + m[2] + '|' + Number(m[3]) + '|' + Number(m[4]) : null; };
+    return Object.values(g).map(rows => {
+      const fecha = rows.map(r => r.date).sort()[0], parts = [...new Set(rows.map(r => r.key.split('|')[2]))], imps = new Set(rows.map(r => r.amount)), fechas = new Set(rows.map(r => r.date));
+      const porCarga = {}; rows.forEach(r => (r.pres || [r.first, r.last]).filter(x => okIds.has(x)).forEach(x => { (porCarga[x] = porCarga[x] || new Set()).add(r.key.split('|')[2]); }));
+      const juntas = Math.max(0, ...Object.values(porCarga).map(x => x.size)), contra = imps.size > 1 || fechas.size > 1 || rows.some(r => r.status === 'CONFLICTO'), k = kc(rows[0].comp);
+      const ped = [...new Set((this.db.orderInvoices || []).filter(x => k && (x.invoices || []).some(inv => kc(inv) === k)).map(x => String(x.order_number)))].sort();
+      const estado = parts.length < 2 ? 'VENTA_COMUN' : contra || juntas < 2 ? 'A_VERIFICAR' : 'OTORGADA';
+      return { fecha, comprobante: rows[0].comp, cuotas: parts.length, importe: Math.max(...rows.map(r => r.amount)), pedido: ped.length === 1 ? ped[0] : null, pedidos_ambiguos: ped.length > 1 ? ped : null, estado,
+        motivo: estado !== 'A_VERIFICAR' ? null : contra ? 'importe original o fecha de emisión contradictorios entre cuotas' : 'ninguna carga conservada contiene dos de sus cuotas juntas' };
+    }).filter(o => o.fecha >= a && o.fecha <= z).sort((x, y) => (x.fecha + x.comprobante).localeCompare(y.fecha + y.comprobante));
+  },
+  // = noc_import_orders: el informe de pedidos de la carga diaria registra pedido ↔ facturas (columna «Factura»)
+  async comIndexOrders(orders) {
+    const L = this.db.orderInvoices = this.db.orderInvoices || [];
+    for (const o of orders || []) { const n = String(o.id || '').trim().replace(/^0+/, ''); if (!/^[1-9][0-9]*$/.test(n)) continue;
+      const inv = [...new Set((o.invoices || []).map(x => String(x).trim()).filter(Boolean))].sort(); const e = L.find(x => x.order_number === n); if (e) e.invoices = inv; else L.push({ order_number: n, invoices: inv }); }
+    this._save(); return L.length;
+  },
   _comKpi(clientId) {
     const c = this.db.com, s = c.settings, cl = c.clients.find(x => x.id === clientId); if (!cl) return { status: 'SIN_CLIENTE' };
     if (s.kpi_mode !== 'PROVISORIO') return { status: 'DESHABILITADO', provisional: true, detail: 'KPI DESHABILITADO — pendiente de verificar los informes de Cianbox. La autorización es manual.' };   // (= servidor)
-    const last = c.ingests.filter(i => i.kind === 'SC' && i.status === 'OK').map(i => i.at).sort().pop() || null;
+    const ahora = new Date().toISOString(), last = c.ingests.filter(i => i.kind === 'SC' && i.status === 'OK' && i.at <= ahora).map(i => i.at).sort().pop() || null;   // = servidor V4: a la fecha de la consulta
     const base = { months_cfg: s.kpi_months, last_update: last, provisional: !s.kpi_source_verified, label: s.kpi_source_verified ? null : 'RECOMENDACIÓN PROVISORIA — BASADA EN COMPROBANTES DISPONIBLES' };
     if (!cl.cuit) return { ...base, status: 'SIN_HISTORIAL', detail: 'El cliente no tiene CUIT/CUIL válido en el padrón: no se puede cruzar con las cargas de Depósito.' };
     if (!last) return { ...base, status: 'PENDIENTE_IMPORTACION', detail: 'Datos insuficientes / pendiente de importación de «Saldo comprobante».' };
+    // BASE: FINANCIACIÓN PROPIA OTORGADA EN EL MES CALENDARIO ANTERIOR (= servidor)
+    { const MES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+      const p0 = addMonths(monthStart(ymd(new Date())), -1), p1 = lastDay(p0), titulo = 'Financiación propia otorgada en ' + MES[Number(p0.slice(5, 7)) - 1] + ' de ' + p0.slice(0, 4), period = { from: p0, to: p1 };
+      const fb = { ...base, base: 'FINANCIACION_OTORGADA', titulo, period };
+      const cov = this._comFinCoverage(p0, p1), ops = this._comFinGranted(cl.cuit, p0, p1), ver = ops.filter(o => o.estado === 'A_VERIFICAR');
+      const sc = c.ingests.filter(i => i.kind === 'SC' && i.at <= ahora), uv = sc.filter(i => i.status === 'OK').map(i => i.at).sort().pop() || null, nv = sc.filter(i => i.status !== 'OK' && (!uv || i.at > uv)).sort((x, y) => x.at < y.at ? 1 : -1)[0];
+      fb.cargas = { ultima_valida: uv, posterior_no_valida: nv ? { at: nv.at, estado: nv.status } : null };
+      const ok = ops.filter(o => o.estado === 'OTORGADA'), tot = r2(ok.reduce((t, o) => t + o.importe, 0)), ars = v => '$' + Number(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), mes = titulo.replace('Financiación propia otorgada en ', '');
+      // = servidor V5: SIEMPRE capital IDENTIFICADO con cobertura parcial (el mes no puede demostrarse completo); nunca total mensual ni $0 certificado; SIN piso ni techo
+      const aprob = (c.requests || []).filter(r => r.client_id === clientId && r.kind === 'FINANCIACION' && ['APROBADA', 'APROBADA_MOD'].includes(r.status) && r.decided_at && r.decided_at <= ahora && ymd(new Date(r.decided_at)) >= p0 && ymd(new Date(r.decided_at)) <= p1).map(r => ({ numero: r.number, estado: r.status, pedido: r.order_ref || null, decidida: r.decided_at }));
+      const faltas = [cov.falta, ver.length ? 'a verificar: ' + ver.map(o => o.comprobante + ' (' + o.motivo + ')').join('; ') : null].filter(Boolean);
+      return { ...fb, status: 'COBERTURA_PARCIAL', identificado: tot, ops: ok, a_verificar: ver, aprobaciones_del_periodo: aprob, coverage: cov,
+        resumen: tot > 0 ? 'Financiación identificada en ' + mes.split(' de ')[0] + ': ' + ars(tot) + ' · cobertura parcial' : 'Sin financiación identificada en las cargas disponibles',
+        detail: 'No es un total mensual verificable: ' + faltas.join('; ') + '.', source: 'Carga diaria de Depósito: ventas en cuotas del «Saldo comprobante» y pedidos del «Informe de pedidos»' }; }
     const m1 = addMonths(monthStart(ymd(new Date())), -1), ms = Array.from({ length: s.kpi_months }, (_, i) => addMonths(m1, i - s.kpi_months + 1));
     const months = ms.map(m => { const cov = this._comCovered(m); return { month: m, covered: cov, amount: cov ? this._comMonthSales(cl.cuit, m).amount : null }; });
     const cpend = ms.reduce((t, m) => t + this._comMonthSales(cl.cuit, m).pend, 0);

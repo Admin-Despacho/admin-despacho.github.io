@@ -69,7 +69,7 @@ async function loadLegacy() {
         throw e; } }, status: id => api.routeStatus(id), subscribe: cb => api.subscribe(cb) }
   };
   window.OKD_INDEX_ORDER_INVOICES = async (file, records) => {
-    if (api.mode !== 'online') return;
+    if (api.mode !== 'online') { if (api.comIndexOrders) await api.comIndexOrders(records.map(order => ({ id: order.id, invoices: order.facturas }))); return; }   // demo: = noc_import_orders
     const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
     const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     const orders = records.map(order => ({ id: order.id, invoices: order.facturas }));
