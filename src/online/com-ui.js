@@ -46,6 +46,62 @@ const terms = (k, t) => !t ? '—' : k === 'FINANCIACION' ? finTerms(t)
 const head = (sub, title, desc, extra = '') => '<div class="heading"><div><div class="eyebrow">' + sub + '</div><h1>' + title + '</h1><p class="lead">' + desc + '</p></div>' + extra + '</div>';
 
 // KPI con base «financiación propia otorgada en el mes calendario anterior» (servidor: _com_kpi_raw · base FINANCIACION_OTORGADA)
+// Importe escrito por Comercial en formato argentino: «600000», «600.000», «600000,50», «600.000,50» o «$ 597.986,24».
+// Antes se borraba todo lo que no fuera dígito y «597.986,24» se leía como 59.798.624: los centavos se respetan.
+export function parseImporte(v) {
+  let s = String(v ?? '').replace(/[\s$\u00a0]/g, '');
+  if (!s) return 0;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if ((s.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(s)) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+}
+const pesos = n => '$' + Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+// Venta sugerida: compara el monto con el piso y el techo que entregó el servidor (referencia_comercial), en centavos; ambos límites están DENTRO
+export function rangoKpi(ref, monto) {
+  if (!ref || !(Number(ref.techo) > 0)) return null;
+  const c = x => Math.round(Number(x) * 100), m = c(monto), p = c(ref.piso), t = c(ref.techo);
+  if (!(m > 0)) return { estado: 'VACIO', texto: 'Ingresá el monto para compararlo con el rango.', ancho: 0 };
+  const estado = m < p ? 'DEBAJO' : m > t ? 'ENCIMA' : 'DENTRO';
+  return { estado, ancho: Math.min(100, m / t * 100), texto: 'Solicitado: ' + pesos(m / 100) + ' · ' + { DEBAJO: 'Por debajo del piso sugerido', DENTRO: 'Dentro del rango sugerido', ENCIMA: 'Por encima del techo sugerido' }[estado] };
+}
+// Actualiza EN EL LUGAR la barra y el texto del recuadro (sin otra consulta ni volver a dibujar: el detalle plegado queda como estaba)
+export function kpiRango(host, monto) {
+  const box = host && host.querySelector('[data-kpi-vista="referencia"]'); if (!box) return false;
+  if (!box.hasAttribute('data-piso')) return true;
+  const r = rangoKpi({ piso: box.dataset.piso, techo: box.dataset.techo }, monto), bar = box.querySelector('[data-kpi-barra]'), out = box.querySelector('[data-kpi-rango]');
+  if (bar) { bar.style.width = r.ancho.toFixed(2) + '%'; bar.parentNode.setAttribute('aria-valuenow', String(Math.round(r.ancho))); }
+  if (out) { out.textContent = r.texto; out.dataset.estado = r.estado; }
+  return true;
+}
+// DISEÑO APROBADO (03/12/2026): «Venta sugerida» con piso y techo del servidor. Solo para KPI que ya traen la clave referencia_comercial
+// (las fotos anteriores conservan su presentación histórica). Sin referencia: estado informativo, sin importes inventados.
+function kpiRefBox(k, amount, compact) {
+  const ref = k.referencia_comercial && Number(k.referencia_comercial.techo) > 0 ? k.referencia_comercial : null;
+  const p0 = String(k.period && k.period.from || ''), mi = Number(p0.slice(5, 7)) - 1, mes = MESES[mi] || '', mesAnio = mes ? mes[0].toUpperCase() + mes.slice(1) + ' ' + p0.slice(0, 4) : 'mes anterior';
+  const ops = k.ops || [], av = k.a_verificar || [], r = ref ? rangoKpi(ref, amount) : null;
+  const carg = k.cargas && k.cargas.posterior_no_valida ? '<p class="micro kpi-ref-aviso">La carga del ' + when(k.cargas.posterior_no_valida.at) + ' quedó ' + (k.cargas.posterior_no_valida.estado === 'ERROR' ? 'con error' : 'incompleta') + ': se usan las cargas completas hasta ' + when(k.cargas.ultima_valida) + '.</p>' : '';
+  const item = o => '<li data-kpi-op data-f="' + fecha(o.fecha) + '" data-p="' + esc(o.pedido || '') + '" data-c="' + esc(o.comprobante) + '" data-q="' + esc(o.cuotas) + '" data-i="' + pesos(o.importe) + '"><b>' + esc(o.comprobante) + '</b><span>' + fecha(o.fecha) + ' · ' + (o.pedido ? 'Pedido ' + esc(o.pedido) : '<i>' + (o.pedidos_ambiguos ? 'pedido ambiguo: ' + esc(o.pedidos_ambiguos.join(', ')) : 'pedido no informado') + '</i>') + ' · ' + esc(o.cuotas) + ' cuota' + (Number(o.cuotas) === 1 ? '' : 's') + '</span><span>Capital otorgado: <b>' + pesos(o.importe) + '</b></span></li>';
+  const det = ops.length || av.length ? '<details class="kpi-ref-det" data-kpi-detalle><summary>Ver comprobante' + (ops.length === 1 ? '' : 's') + ' de ' + esc(mes || 'mes anterior') + (ops.length > 1 ? ' (' + ops.length + ')' : '') + '</summary>' +
+    (ops.length ? '<ul class="kpi-ref-list">' + ops.map(item).join('') + '</ul>' : '') +
+    (av.length ? '<p class="micro"><b>A verificar (no suma)</b></p><ul class="kpi-ref-list" data-kpi-averificar>' + av.map(o => '<li data-kpi-op data-f="' + fecha(o.fecha) + '" data-c="' + esc(o.comprobante) + '" data-q="' + esc(o.cuotas) + '" data-i="' + pesos(o.importe) + '" data-m="' + esc(o.motivo || '') + '"><b>' + esc(o.comprobante) + '</b><span>' + fecha(o.fecha) + ' · ' + esc(o.cuotas) + ' cuotas · ' + pesos(o.importe) + '</span><span>' + esc(o.motivo || '') + '</span></li>').join('') + '</ul>' : '') +
+    (ref && k.detail ? '<small data-kpi-cobertura>' + esc(k.detail) + '</small>' : '') +
+    '<small>El capital se cuenta una vez en el mes de emisión. Fuente: Saldo comprobante de Cianbox.' + (k.last_update ? ' Actualizado ' + esc(String(when(k.last_update)).replace(/\.$/, '')) + '.' : '') + '</small></details>' : '';
+  return '<div class="quick-kpi kpi-ref" data-kpi-base="FINANCIACION_OTORGADA" data-kpi-estado="' + esc(k.status) + '" data-kpi-vista="referencia"' + (ref ? ' data-piso="' + Number(ref.piso) + '" data-techo="' + Number(ref.techo) + '"' : '') + '>' +
+    '<div class="kpi-ref-head"><span class="label">KPI orientativo · ' + esc(mesAnio) + '</span><span class="pill neutral">No bloquea solicitudes</span></div>' + (k.label ? '<span class="provisional">' + esc(k.label) + '</span>' : '') +
+    '<h3 class="kpi-ref-title">Venta sugerida</h3>' +
+    (ref ? '<p class="kpi-ref-cap">Financiación propia identificada en ' + esc(mes) + ' <strong data-kpi-identificado>' + pesos(k.identificado) + '</strong></p>' +
+      '<div class="kpi-ref-grid"><div class="kpi-ref-cell"><span class="label">Piso · ' + esc(String(ref.piso_pct)) + '%</span><b data-kpi-piso>' + pesos(ref.piso) + '</b></div>' +
+      '<div class="kpi-ref-cell end"><span class="label">Techo · ' + esc(String(ref.techo_pct)) + '%</span><b data-kpi-techo>' + pesos(ref.techo) + '</b></div></div>' +
+      '<div class="kpi-ref-bar" role="progressbar" aria-label="Monto solicitado respecto del techo sugerido" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(r.ancho) + '"><i data-kpi-barra style="width:' + r.ancho.toFixed(2) + '%"></i></div>' +
+      '<output class="kpi-ref-out" data-kpi-rango data-estado="' + r.estado + '" aria-live="polite">' + esc(r.texto) + '</output>' +
+      '<p class="kpi-ref-note" data-kpi-falta>Cobertura parcial · Referencia calculada sobre el capital identificado.</p>'
+    : '<p class="kpi-ref-cap" data-kpi-resumen>' + esc(k.status === 'COBERTURA_PARCIAL' ? (k.resumen || 'Sin financiación identificada en las cargas disponibles') : k.status === 'PENDIENTE_IMPORTACION' ? 'Datos insuficientes / pendiente de importación.' : (k.detail || 'Sin datos verificables.')) + '</p>' +
+      '<p class="kpi-ref-note" data-kpi-falta>' + (k.status === 'COBERTURA_PARCIAL' ? 'Cobertura parcial · Sin capital identificado no hay referencia de venta sugerida.' : 'Sin referencia de venta sugerida.') + '</p>' +
+      (k.status === 'COBERTURA_PARCIAL' && k.detail ? '<p class="micro kpi-ref-aviso" data-kpi-cobertura>' + esc(k.detail) + '</p>' : '')) +
+    carg + det + '</div>';
+}
 const fecha = d => d ? String(d).slice(8, 10) + '/' + String(d).slice(5, 7) + '/' + String(d).slice(0, 4) : '';
 function kpiFinBox(k, amount, compact) {
   const lbl = k.label ? '<span class="provisional">' + esc(k.label) + '</span>' : '', tit = k.titulo || 'Financiación propia otorgada en el mes anterior';
@@ -78,8 +134,9 @@ function kpiFinBox(k, amount, compact) {
     (k.coverage && k.coverage.covered && k.coverage.ventana ? '<p class="micro" style="margin:6px 0 0" data-kpi-certifica>Total verificado con el Saldo comprobante cargado el ' + fecha(k.coverage.cargada) + ': contiene las emisiones del ' + fecha(k.period && k.period.from) + ' al ' + fecha(k.period && k.period.to) + ' día por día, incluidas las ventas canceladas.</p>' : '') +
     (compact ? '<details class="kpi-fin-det"><summary class="micro">Detalle para conciliar (' + ops.length + ' operación' + (ops.length === 1 ? '' : 'es') + ')</summary>' + tabla + '</details>' : tabla) + carg + pie + '</div>';
 }
-function kpiBox(k, amount, compact) {
+export function kpiBox(k, amount, compact) {
   if (!k || k.status === 'NO_APLICA') return '';
+  if (k.base === 'FINANCIACION_OTORGADA' && Object.prototype.hasOwnProperty.call(k, 'referencia_comercial')) return kpiRefBox(k, amount, compact);   // diseño aprobado 03/12
   if (k.base === 'FINANCIACION_OTORGADA') return kpiFinBox(k, amount, compact);   // las solicitudes anteriores conservan su KPI guardado con la base vieja
   const lbl = k.label ? '<span class="provisional">' + esc(k.label) + '</span>' : '';
   if (!['OK', 'PARCIAL'].includes(k.status)) return '<div class="quick-kpi"><div class="row between"><span class="label">KPI ORIENTATIVO · PROMEDIO ' + (k.months_cfg || 3) + ' MESES</span><span class="pill neutral">No bloquea solicitudes</span></div>' + lbl +
@@ -286,7 +343,7 @@ async function mount(api, me, host) {
       (st.type === 'FINANCIACION' ? '<div id="cKpi" class="spanall">' + (st.client ? kpiBox(st.kpi, 0) : '<p class="micro">Elegí un cliente para ver su KPI orientativo.</p>') + '</div>' : '') +
       '<div class="field"><span>' + (a && a.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL') + '</span><div class="input" style="background:var(--soft)">' + esc(a ? (a.channel === 'CARTERA' ? 'Cartera · ' + (a.cartera_label || '') : a.branch === 'SAN_JUAN' ? 'San Juan' : 'Montecaseros') : '—') + '</div></div>' +
       '<div class="field"><span>RESPONSABLE DE APROBACIÓN</span><div class="input" style="background:var(--soft)"><b>' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : '—') + '</b><small style="display:block;color:var(--mut)">Asignación automática</small></div></div>' +
-      '<label class="field"><span>IMPORTE SOLICITADO</span><input class="input" id="cAmount" inputmode="numeric" placeholder="Ej.: 2750000"></label>' +
+      '<label class="field"><span>IMPORTE SOLICITADO</span><input class="input" id="cAmount" inputmode="decimal" placeholder="Ej.: 2750000 o 597986,25"></label>' +
       (st.type === 'FINANCIACION' ? calForm('c', { k: 1, freq: '', first: '', base: arDate() })
         : '<label class="field"><span>VENCIMIENTO DEL E-CHEQ</span><input class="input" type="date" id="cDue" min="' + today + '" max="' + addDays(today, s.cheq_max_days) + '"></label><label class="field"><span>EMISOR (vacío = el mismo cliente)</span><input class="input" id="cIssuer" placeholder="Nombre del emisor"></label><label class="field"><span>CUIT DEL EMISOR</span><input class="input" id="cIssuerCuit" inputmode="numeric" placeholder="Opcional"></label>') +
       '<label class="field spanall"><span>OBSERVACIONES (opcional)</span><textarea class="input" id="cNotes" rows="2" maxlength="600" placeholder="Información adicional para quien autoriza"></textarea></label></div>' +
@@ -297,12 +354,13 @@ async function mount(api, me, host) {
     if ($('#goHist')) $('#goHist').onclick = () => { st.tab = 'historial'; nav(); render(); };
     wireRecent(mine);
     // FINANCIACIÓN: calendario en vivo con la MISMA regla que el servidor; el envío se bloquea mientras sea inválido (lo cargado se conserva)
-    const amountOf = () => Number(String(($('#cAmount') || {}).value || '').replace(/\D/g, '')) || 0;
+    const amountOf = () => parseImporte(($('#cAmount') || {}).value);
     let cal = null;
     const sendState = () => { const b = $('#cSend'); if (!b || !a) return; const blk = st.type === 'FINANCIACION' && !(cal && cal.ok); b.disabled = blk; b.title = blk && cal ? cal.error.message : ''; };
     const calUpd = $('#cSched') ? calWire('c', arDate(), amountOf, c => { cal = c; sendState(); }) : null;
-    const sched = () => { if (calUpd) calUpd(); const kb = $('#cKpi'); if (kb && st.client) kb.innerHTML = kpiBox(st.kpi, amountOf()); sendState(); };
-    if ($('#cAmount')) $('#cAmount').oninput = sched; sched();
+    const drawKpi = () => { const kb = $('#cKpi'); if (kb && st.client) kb.innerHTML = kpiBox(st.kpi, amountOf()); };
+    const sched = () => { if (calUpd) calUpd(); const kb = $('#cKpi'); if (kb && st.client && !kpiRango(kb, amountOf())) drawKpi(); sendState(); };   // al escribir el monto: solo barra y texto, sin otra consulta
+    if ($('#cAmount')) $('#cAmount').oninput = sched; drawKpi(); sched();
     // actualización de la app con el formulario abierto: mientras haya datos escritos y sin enviar, la recarga se POSTERGA (main.js · busy)
     { const card = $('#cSend') && $('#cSend').closest('section'), dirty = () => ['#cSearch', '#cOrder', '#cAmount', '#cNotes', '#cFirst'].some(k => $(k) && $(k).value.trim());
       if (card) card.addEventListener('input', () => { if (dirty()) card.setAttribute('data-okd-unsaved', '1'); else card.removeAttribute('data-okd-unsaved'); }); }
@@ -318,14 +376,14 @@ async function mount(api, me, host) {
         : '<div class="note warn"><b>CLIENTE NO ENCONTRADO.</b> Pedí a Administración que lo incorpore o corrija en el padrón (Panel General → Padrón de clientes). No cargues datos a mano.</div>';
       box.querySelectorAll('[data-cli]').forEach(b => b.onclick = async () => {
         const c = L[+b.dataset.cli]; st.client = c; inp.value = c.razon_social; box.innerHTML = ''; $('#cCuit').value = docLabel(c);
-        if (st.type === 'FINANCIACION') { try { st.kpi = await api.comKpi(c.id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } st.kpi = { base: 'FINANCIACION_OTORGADA', status: 'ERROR_CONSULTA', detail: 'No se pudo consultar el importe de financiación del mes anterior.' }; } sched(); }
+        if (st.type === 'FINANCIACION') { try { st.kpi = await api.comKpi(c.id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } st.kpi = { base: 'FINANCIACION_OTORGADA', status: 'ERROR_CONSULTA', detail: 'No se pudo consultar el importe de financiación del mes anterior.' }; } drawKpi(); sched(); }
       });
     }
     // misma solicitud ⇒ mismo identificador de operación hasta que el servidor confirme: un reintento tras perder la respuesta no duplica
     const opFor = sig => { if (!st.op || st.op.sig !== sig) st.op = { sig, id: 'com-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) }; return st.op.id; };
     $('#cSend').onclick = async () => {
       if (!st.client) { toast('Elegí el cliente de la lista (el CUIT se completa solo).', true); return; }
-      const amount = Number(String($('#cAmount').value).replace(/\D/g, '')); if (!amount) { toast('Ingresá el importe.', true); return; }
+      const amount = parseImporte($('#cAmount').value); if (!amount) { toast('Ingresá el importe.', true); return; }
       if (st.type === 'FINANCIACION' && !(cal && cal.ok)) { toast(cal ? cal.error.message : 'Completá el calendario de pago.', true); return; }
       const k = Number($('#cInst') ? $('#cInst').value : 0);
       const t = st.type === 'FINANCIACION' ? { amount, installments: k, first_due: $('#cFirst').value, ...(k > 1 ? { frequency: $('#cFreq').value } : {}) } : { amount, due_date: $('#cDue').value, issuer_name: $('#cIssuer').value.trim(), issuer_cuit: $('#cIssuerCuit').value.trim() };
