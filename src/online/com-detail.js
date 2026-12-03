@@ -149,11 +149,11 @@ export function statusBlock(r) {
     CANCELADA: ['Retirada por Comercial', 'La solicitud fue retirada y no está autorizada.']
   }[r.status] || [x.label, ''];
   const info = r.status === 'PENDIENTE' ? [
-    ['Autorización', esc(r.number)], ['Estado actual', esc(x.label)], ['Responsable asignado', esc(who.name || '—') + (who.role ? '<em>' + esc(who.role) + '</em>' : '')],
+    ['Autorización', requestNumber(r)], ['Estado actual', esc(x.label)], ['Responsable asignado', esc(who.name || '—') + (who.role ? '<em>' + esc(who.role) + '</em>' : '')],
     ['Enviada', fechaHora(r.created_at)], ['Último cambio de estado', last ? fechaHora(last.at) : '—'],
     ['Tiempo de espera', since ? '<span class="az-timer" role="timer" aria-live="off" data-wait-since="' + esc(since) + '">' + fmtElapsed(Date.now() - ts(since)) + '</span>' : 'Sin datos suficientes']
   ] : [
-    ['Autorización', esc(r.number)], ['Estado actual', esc(x.label)],
+    ['Autorización', requestNumber(r)], ['Estado actual', esc(x.label)],
     [{ DEVUELTA: 'Devolvió', CANCELADA: 'Retiró' }[r.status] || 'Resolvió', esc(person((r.status === 'CANCELADA' ? null : r.decided_by) || (decisionEv && decisionEv.by) || (decisionEv && decisionEv.by)).name || '—') + (r.decided_as === 'SUPLENTE_ADMIN' ? '<em>Suplencia de ' + esc(who.name || '') + '</em>' : person(r.decided_by).role ? '<em>' + esc(person(r.decided_by).role) + '</em>' : '')],
     ['Fecha y hora', fechaHora(r.decided_at || (decisionEv && decisionEv.at) || (last && last.at))],
     ['Permaneció pendiente', span ? '<span data-wait-total>' + fmtElapsed(span.ms) + '</span>' : 'Sin datos suficientes']
@@ -212,7 +212,7 @@ export function detailView(r, opts = {}) {
   }
   const reasonShown = decEv && decEv.reason;
   return '<div class="az" data-az-id="' + esc(r.id) + '" data-az-status="' + esc(r.status) + '">' +
-    '<div class="sectionhead az-head"><div class="az-headtxt"><span class="eyebrow">' + esc(r.number) + ' · ' + esc(TYPE[r.kind] || r.kind) + '</span><h2>' + esc(r.client && r.client.razon_social) + '</h2><p class="az-mini">' + esc(origin(r)) + '</p></div>' + pill(r.status) + '</div>' +
+    '<div class="sectionhead az-head"><div class="az-headtxt"><span class="eyebrow">' + requestNumber(r) + ' · ' + esc(TYPE[r.kind] || r.kind) + '</span><h2>' + esc(r.client && r.client.razon_social) + '</h2><p class="az-mini">' + esc(origin(r)) + '</p></div>' + pill(r.status) + '</div>' +
     (opts.urgent ? '<div class="urgentslot" id="rUrgent" data-rid="' + esc(r.id) + '"></div>' : '') +
     '<div class="az-amounts">' + (!r.original_terms && ['APROBADA_MOD', 'DEVUELTA'].includes(r.status) ? '' : '<div><span>Importe solicitado</span><b>' + moneyAR(o.amount) + '</b></div>') + (ok ? '<div class="az-amt-ok"><span>Importe autorizado</span><b>' + moneyAR(t.amount) + '</b></div>' : r.status === 'DEVUELTA' ? '<div class="az-amt-ret"><span>Importe propuesto (no autorizado)</span><b>' + moneyAR(t.amount) + '</b></div>' : '') + '</div>' +
     statusBlock(r) + stepper(r) + (opts.sync ? '<p class="az-sync" data-az-sync>' + opts.sync + '</p>' : '') +
@@ -248,4 +248,25 @@ export function startWaitTicker(root, alive, skewMs = () => 0) {
   function stop() { if (id) { clearInterval(id); id = null; } }
   tick();
   return { stop, tick, get active() { return !!id; } };
+}
+
+
+// Solicitudes de prueba históricas identificadas individualmente en producción.
+const pruebasAdministracion = new Map([
+  ['AUT-000001', '0ea62d72'],
+  ['AUT-000002', '51e16717'],
+  ['AUT-000003', 'e2184833'],
+  ['AUT-000004', 'f53acb33'],
+  ['AUT-000005', '3ef5c541'],
+  ['AUT-000006', '08129c3e'],
+  ['AUT-000007', 'c570fac2'],
+]);
+
+export function requestNumber(r) {
+  const number = esc(r.number);
+  const prefix = pruebasAdministracion.get(r.number);
+  if (prefix && r.kind === 'FINANCIACION' && String(r.id).startsWith(prefix + '-')) {
+    return '<s>' + number + '</s> · Prueba Administración';
+  }
+  return number;
 }

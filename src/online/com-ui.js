@@ -3,7 +3,7 @@
 import '../styles/com.css';
 import { computeSchedule, arDate, FREQ, FREQ_PLURAL, dmyFull, addDays as calAddDays } from './com-schedule.js';
 import { renderMailPanel, wireMailPanel } from './com-mail-panel.js';
-import { detailView, scheduleTable, moneyAR, pill as azPill, signature, startWaitTicker, pendingSince, fmtElapsed, hora as azHora } from './com-detail.js';
+import { requestNumber, detailView, scheduleTable, moneyAR, pill as azPill, signature, startWaitTicker, pendingSince, fmtElapsed, hora as azHora } from './com-detail.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n == null || n === '' ? '—' : '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 0 });
 const dmy = s => { if (!s) return '—'; const [y, m, d] = String(s).slice(0, 10).split('-'); return d + '/' + m + '/' + y; };
@@ -151,7 +151,7 @@ export function kpiBox(k, amount, compact) {
     '<p class="micro" style="margin:7px 0 0">Fuente: ' + esc(k.source || 'cargas diarias de Depósito') + (k.last_update ? ' · actualizado ' + when(k.last_update) : '') + (k.excluded_docs ? ' · ' + k.excluded_docs + ' comprobante(s) en conciliación excluidos' : '') + '. Comercial no carga ventas.</p></div>';
 }
 function requestList(arr, sel, meId) {
-  return arr.map(r => '<button type="button" class="request az-req ' + (sel === r.id ? 'active' : '') + '" data-select="' + esc(r.id) + '" data-st="' + esc(r.status) + '"' + (sel === r.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '><div class="row between"><b>' + esc(r.number) + (r.order_ref ? ' · ' + esc(r.order_ref) : '') + '</b>' + pill(r.status) + '</div>' +
+  return arr.map(r => '<button type="button" class="request az-req ' + (sel === r.id ? 'active' : '') + '" data-select="' + esc(r.id) + '" data-st="' + esc(r.status) + '"' + (sel === r.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '><div class="row between"><b>' + requestNumber(r) + (r.order_ref ? ' · ' + esc(r.order_ref) : '') + '</b>' + pill(r.status) + '</div>' +
     '<small>' + esc(r.client.razon_social) + ' · ' + esc(origin(r)) + (meId && r.assigned_approver_id && r.assigned_approver_id !== meId && r.status === 'PENDIENTE' ? ' · asignada a ' + esc(String(r.assigned_approver || '').split(' — ')[0]) : '') + '</small>' +
     '<div class="row between"><div class="amount">' + moneyAR((r.final_terms || r.current_terms || {}).amount) + '</div><span class="micro">' + esc(TYPE[r.kind]) + '</span></div>' +
     (r.status === 'PENDIENTE' && pendingSince(r) ? '<small class="az-reqwait">◷ En espera hace <span data-wait-since="' + esc(pendingSince(r)) + '">' + fmtElapsed(Date.now() - Date.parse(pendingSince(r))) + '</span></small>' : '') + '</button>').join('') || '<div class="note">Sin solicitudes para este filtro.</div>';
@@ -430,7 +430,7 @@ async function mount(api, me, host) {
       (H.err ? '<div class="note warn" id="hErr" style="margin-top:10px"><b>No se pudo cargar el historial:</b> ' + esc(H.err) + ' <button class="btn outline" type="button" id="hRetry">Reintentar</button></div>' : '') +
       '<p class="micro" id="hCount" style="margin:10px 0">' + H.items.length + ' solicitud(es) cargada(s) · ' + (H.has_more ? '<b>quedan más resultados</b>' : 'no hay más resultados') + '</p>' +
       '<div class="hist-list" id="hList">' + (H.items.length ? H.items.map(x => '<button type="button" class="hist-item" data-hid="' + esc(x.id) + '">' +
-        '<div class="hist-top"><b>' + esc(x.number) + '</b> ' + pill(x.status) + '</div>' +
+        '<div class="hist-top"><b>' + requestNumber(x) + '</b> ' + pill(x.status) + '</div>' +
         '<div class="hist-cli">' + esc(x.client || '—') + '</div>' +
         '<div class="hist-meta">Pedido ' + esc(x.order_ref || '—') + ' · ' + (x.kind === 'ECHEQ' ? 'E-cheq' : 'Financiación') + ' · ' + money(x.amount) + '</div>' +
         '<div class="hist-meta">Creada ' + when(x.created_at) + ' · Aprobador: ' + esc(String(x.assigned_approver || '—').split(' — ')[0]) + ' · Últ. modificación ' + when(x.updated_at) + '</div></button>').join('')
