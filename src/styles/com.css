@@ -194,3 +194,27 @@
 .com-app .az-before{display:block;font-size:10.5px;font-weight:600;color:#475569;white-space:nowrap}
 .com-app .az-modtag{display:inline-block;font-size:9.5px;font-weight:900;color:#fff;background:var(--az-chg);border-radius:6px;padding:1px 5px;margin-left:4px}
 .com-app .az-conn[data-kind=SERVIDOR]{background:#FFF1E6;border-color:var(--az-ret);color:#8A3505}
+/* KPI de Autorizaciones Comerciales · «Venta sugerida» (diseño aprobado 03/12/2026) */
+.com-app .kpi-ref{background:#f5f8f9;border:1px solid #cddfe3;border-radius:12px;padding:16px 18px}
+.com-app .kpi-ref-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.com-app .kpi-ref-head .pill{white-space:nowrap}
+.com-app .kpi-ref-title{font-size:17px;line-height:1.25;margin:14px 0 4px;color:var(--ink)}
+.com-app .kpi-ref-cap{margin:4px 0 14px;font-size:14px;color:#234952}
+.com-app .kpi-ref-cap strong{white-space:nowrap;color:var(--ink);font-variant-numeric:tabular-nums}
+.com-app .kpi-ref-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.com-app .kpi-ref-cell{background:#fff;border:1px solid #d6e2e6;border-radius:8px;padding:12px;min-width:0}
+.com-app .kpi-ref-cell.end{text-align:right}
+.com-app .kpi-ref-cell b{display:block;margin-top:2px;font-size:clamp(16px,3.4vw,26px);line-height:1.2;letter-spacing:-.045em;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
+.com-app .kpi-ref-bar{height:6px;background:#d6e3e6;border-radius:6px;margin:14px 0 6px;overflow:hidden}
+.com-app .kpi-ref-bar i{display:block;height:100%;background:#00aebe;border-radius:6px;transition:width .2s}
+.com-app .kpi-ref-out{display:block;color:#234952;font-size:13px;margin:9px 0;font-variant-numeric:tabular-nums}
+.com-app .kpi-ref-out[data-estado="DEBAJO"],.com-app .kpi-ref-out[data-estado="ENCIMA"]{color:#7a4a0c}
+.com-app .kpi-ref-note{color:#775920;font-size:12px;margin:4px 0 0}
+.com-app .kpi-ref-aviso{margin:6px 0 0}
+.com-app .kpi-ref-det{margin-top:15px;border-top:1px solid #d4e1e5;padding-top:10px}
+.com-app .kpi-ref-det summary{cursor:pointer;font-weight:650;color:#526b75;font-size:12px}
+.com-app .kpi-ref-det small{display:block;color:#526b75;font-size:12px;margin-top:8px}
+.com-app .kpi-ref-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+.com-app .kpi-ref-list li{background:#fff;border:1px solid #d6e2e6;border-radius:8px;padding:9px 11px;font-size:13px;display:grid;gap:1px;min-width:0;overflow-wrap:anywhere}
+.com-app .kpi-ref-list li span{color:#3c5761}
+@media (max-width:420px){.com-app .kpi-ref{padding:12px}.com-app .kpi-ref-cell{padding:8px}.com-app .kpi-ref-cell b{font-size:clamp(15px,4.6vw,20px)}}
