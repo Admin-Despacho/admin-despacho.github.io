@@ -1568,7 +1568,14 @@ const Publisher = {
         r.nocList = []; r.nocApplied = 0;
       }
       const p = Money.parts(r); let cambio = false;
-      if ((p.main == null || p.main < fm - 0.004) && fm > 0) { if (r.cobradoMain === 'Sí') { r.cobradoMainOrig = 'Sí'; r.cobradoMain = 'No'; }   /* la marca del operario se conserva: el servidor la aplica SOLO a la factura financiada */ r.montoManual = true; r.montoMercaderiaManual = Math.round(fm * 100) / 100; r.saldoRevisado = { amount: r.montoMercaderiaManual, by: 'saldo exigible (servidor)', at: new Date().toISOString() }; cambio = true; }
+      // El saldo confirmado del pedido también corrige un importe automático desactualizado por exceso.
+      const origen = (f.fuentes || []).find(v => v.startsWith(String(r.mainOrder) + ': '));
+      const exacto = !sinPiso && origen && /: (saldo |cancelada |FINANCIACION_PROPIA_|financiación propia:)/.test(origen);
+      const exceso = exacto && !r.nocApplied && p.main > fm + 0.004;
+      if (exacto && fm === 0 && r.cobradoMainOrig === 'Sí' && r.cobradoMain !== 'Sí') {
+        r.cobradoMain = 'Sí'; cambio = true;
+      }
+      if (((p.main == null || p.main < fm - 0.004) && fm > 0) || exceso) { if (fm > 0 && r.cobradoMain === 'Sí') { r.cobradoMainOrig = 'Sí'; r.cobradoMain = 'No'; }   /* la marca del operario se conserva: el servidor la aplica SOLO a la factura financiada */ r.montoManual = true; r.montoMercaderiaManual = Math.round(fm * 100) / 100; r.saldoRevisado = { amount: r.montoMercaderiaManual, by: 'saldo exigible (servidor)', at: new Date().toISOString() }; cambio = true; }
       if ((p.ship == null || p.ship < fs - 0.004) && fs > 0) { if (r.cobradoShip === 'Sí') r.cobradoShip = 'No'; r.hasShip = true; r.shipCostManual = true; r.shipCost = Math.round(fs * 100) / 100; cambio = true; }
       if (cambio) { const t = Money.net(r).total; r.monto = t; avisos.push('Pedido ' + r.mainOrder + ': importe actualizado a ' + ars(t) + (fs > 0 ? ', envío incluido' : ''));
         RouteStore.log({ tipo: 'importe actualizado al saldo exigible', pedido: r.mainOrder, final: t, mercaderia: fm, envio: fs, fuentes: (f.fuentes || []).join(' · ') }); }
@@ -1663,7 +1670,7 @@ const Publisher = {
         // V4.20: MONTO publicado = neto a cobrar (con la nota descontada: primero mercadería, luego envío). El detalle de las notas
         // de crédito YA NO va a la hoja ni al PDF operativo: OBSERVACIONES DE PAGO lleva solo lo que escribió el operador.
         // La información de las notas sigue en el servidor (st.noc, conciliación) para administración.
-        rows.forEach(r => { if (r.nocApplied > 0 && r.monto != null) { r.monto = Money.net(r).total; } });
+        rows.forEach(r => { const total = Money.net(r).total; if (total != null) r.monto = total; });
         try {
         const respSel = m.querySelector('#pubResp');
         const pl = await this.payload(carrier, respSel ? respSel.value : null); const veh = m.querySelector('#pubVeh'); if (veh && veh.value) pl.vehicle_id = veh.value;
@@ -2129,7 +2136,7 @@ const Txt = {
   // Líneas de MODO DE PAGO (las usa la tabla, la impresión, el PDF y el Excel)
   pagoLines(row) { return this.markProv(row, this._pagoLines(row)); },
   _pagoLines(row) {
-    if (row.payOverride != null && row.payOverride !== '') return row.payOverride.split('\n').map(v => ({ label: '', value: v, kind: 'plain' }));
+    if (row.cobradoMain !== 'Sí' && row.payOverride != null && row.payOverride !== '') return row.payOverride.split('\n').map(v => ({ label: '', value: v, kind: 'plain' }));
     const p = Money.net(row), k = Money.cob(row);   // V4.20: importes A COBRAR (con la nota de crédito ya descontada)
     const mM = String(row.payMain || '').trim() || 'REVISAR', mS = String(row.payShip || '').trim() || 'REVISAR';
     const L = (label, value, kind) => ({ label, value, kind: kind || 'main' });
