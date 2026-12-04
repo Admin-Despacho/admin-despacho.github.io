@@ -306,13 +306,14 @@ async function mount(api, me, host) {
   function recentHtml(mine) {
     const r = st.sel && mine.find(x => x.id === st.sel);
     return '<div class="requests">' + requestList(mine, st.sel) + '</div>' +
-      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, sync: syncText(), actions: r.status === 'DEVUELTA' ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' : '' }) + '</div>' : '');
+      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, urgent: true, sync: syncText(), actions: r.status === 'DEVUELTA' ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' : '' }) + '</div>' : '');
   }
   function wireRecent(mine) {
     st.mineSig = signature(mine); st.mine = mine;
     const box = $('#cRecent'); if (!box) return;
     box.querySelectorAll('[data-select]').forEach(b => b.onclick = () => { st.sel = b.dataset.select; box.innerHTML = recentHtml(st.mine); wireRecent(st.mine); const d = box.querySelector('.az'); if (d && window.innerWidth < 950) d.scrollIntoView({ block: 'start' }); });
     const r = st.sel && mine.find(x => x.id === st.sel);
+    if (r) wireUrgent(r, 'comercial');   // «Solicitar aprobación urgente» de SU solicitud (el servidor verifica que sea suya y esté pendiente)
     if (r && r.status === 'DEVUELTA') {
       const go = async ok => { try { await api.comRespond(r.id, r.version, ok, $('#rComment').value.trim()); toast(ok ? 'Cambios aceptados: la solicitud volvió a Gerencia.' : 'Solicitud retirada.'); await refreshRecent(true); } catch (e) { toast(errMsg(e), true); } };
       $('#rAccept').onclick = () => go(true); $('#rWithdraw').onclick = () => go(false);
@@ -453,9 +454,12 @@ async function mount(api, me, host) {
     if (disposed || st.locked || seq !== st.viewSeq || !H.detail || H.detail.id !== id) return;
     H.detailSig = r ? signature(r) : null; H.detailR = r;
     m.innerHTML = '<button class="btn outline" type="button" id="hBack">← Volver al listado</button>' +
-      (err ? '<div class="note warn" style="margin-top:10px">' + esc(err) + '</div>' : '<div style="margin-top:12px" class="card az-card">' + details(r, { notes: true, sync: syncText() }) + '</div>');
+      (err ? '<div class="note warn" style="margin-top:10px">' + esc(err) + '</div>' : '<div style="margin-top:12px" class="card az-card">' + details(r, { notes: true, urgent: !!urgWho(), sync: syncText() }) + '</div>');
+    if (r && urgWho()) wireUrgent(r, urgWho());
     $('#hBack').onclick = () => { H.detail = null; H.detailSig = null; H.restoreScroll = H.scroll; render(); };   // vuelve SIN recargar: mismos filtros, mismo listado y posición
   }
+  // quién pide la urgencia desde el Historial: el Comercial en «Mis solicitudes»; Despacho/Administrador como en Seguimiento
+  function urgWho() { const sc = st.hist && st.hist.scope; if (cfg.can_request && (!sc || sc === 'MIS')) return 'comercial'; return cfg.can_track || cfg.is_admin ? 'despacho' : null; }
   async function refreshHistDetail() {
     const H = st.hist; if (!H.detail || !H.detailSig) return; const id = H.detail.id;
     const r = await api.comRequestDetail(id);
@@ -561,7 +565,7 @@ async function mount(api, me, host) {
       (lost ? '<div class="note warn" data-az-lost style="margin-bottom:12px">La solicitud ' + esc(lost.number) + ' cambió de estado y ya no figura con el filtro actual. Se sigue mostrando a la derecha hasta que elijas otra.</div>' : '') +
       '<div class="grid two az-layout"><section class="card"><div class="sectionhead"><h2>Resultados (' + L.length + ')</h2><span class="micro">Actualización automática</span></div><div class="requests">' + requestList(L, r && r.id) + '</div></section>' +
       '<section class="card" id="tDetail">' + (r ? details(r, { urgent: true, sync: syncText() }) : '<p class="micro">Sin resultados.</p>') + '</section></div>';
-    if (r) wireUrgent(r);
+    if (r) wireUrgent(r, 'despacho');
     let tmr; $('#tSearch').oninput = e => { st.search = e.target.value; clearTimeout(tmr); tmr = setTimeout(() => { st.sel = null; render().then(() => { const i = $('#tSearch'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 350); };
     $('#tFilter').onchange = e => { st.open = e.target.value === '1'; st.sel = null; render(); };
     host.querySelectorAll('[data-select]').forEach(b => b.onclick = () => { st.sel = b.dataset.select; st.trackLost = null; vDespacho(m, st.trackL).then(() => { const d = $('#tDetail'); if (d && window.innerWidth < 950) d.scrollIntoView({ block: 'start' }); }); });
@@ -589,26 +593,43 @@ async function mount(api, me, host) {
   const urgIntent = id => { try { return JSON.parse(sessionStorage.getItem(URG_KEY(id)) || 'null'); } catch (e) { return null; } };
   const urgSave = (id, v) => { try { v ? sessionStorage.setItem(URG_KEY(id), JSON.stringify(v)) : sessionStorage.removeItem(URG_KEY(id)); } catch (e) { } };
   const hm = s => s ? new Date(s).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  // resultado REAL del aviso inicial (lo informa el servidor: campana registrada y estado del push del destinatario)
+  const PUSH = { QUEUED: 'push en cola', SENDING: 'push enviándose', SENT: 'push enviado', ERROR: 'push con error', SKIPPED: 'push omitido' };
+  function urgDelivery(d) {
+    if (!d || !d.destinatario) return '';
+    const camp = d.campana === 'REGISTRADA' ? 'aviso en la campana' : d.campana === 'ERROR' ? '<b>NO se pudo registrar el aviso</b>' : 'aviso sin registro';
+    const push = d.push ? PUSH[d.push] || d.push : 'sin push';
+    return '<br><small data-urg-aviso>Aviso a <b>' + esc(String(d.destinatario).split(' — ')[0]) + '</b>' + (d.origen === 'APROBADOR_ASIGNADO' ? ' (aprobador asignado)' : d.origen === 'RESPALDO_CONFIGURADO' ? ' (respaldo configurado)' : '') +
+      ': ' + camp + ' · ' + esc(push) + (d.dispositivos === 0 ? ' · <b>sin dispositivos con notificaciones activas</b>: lo ve al abrir la app' : '') + (d.push_error ? ' · ' + esc(d.push_error) : '') + '</small>';
+  }
+  const ROL = { COMERCIAL: 'Comercial', DESPACHO: 'Despacho', ADMINISTRADOR: 'Administrador' };
+  const quien = al => esc(String(al.raised_by || '').split(' — ')[0]) + (al.raised_by_role ? ' (' + ROL[al.raised_by_role] + ')' : '');
   function urgStatusHtml(al) {
     if (!al) return '';
-    if (al.status === 'PENDIENTE_ATENCION') return '<div class="note warn" data-urg-estado="PENDIENTE"><b>Alarma enviada · Pendiente de atención</b> · ' + esc(al.number) + ' · pedida por ' + esc(al.raised_by || '') + ' el ' + hm(al.raised_at) +
-      (al.escalated_at ? ' · <b>ESCALADA</b> el ' + hm(al.escalated_at) : '') + '</div>';
-    if (al.status === 'ATENDIDA') return '<div class="note ok" data-urg-estado="ATENDIDA"><b>Alarma atendida</b> · ' + esc(al.number) + ' · por <b>' + esc(al.attended_by || '') + '</b> el ' + hm(al.attended_at) + '</div>';
+    if (al.status === 'PENDIENTE_ATENCION') return '<div class="note warn" data-urg-estado="PENDIENTE"><b>Alarma enviada · Pendiente de atención</b> · ' + esc(al.number) + ' · pedida por <b>' + quien(al) + '</b> el ' + hm(al.raised_at) +
+      (al.escalated_at ? ' · <b>ESCALADA</b> el ' + hm(al.escalated_at) : '') + urgDelivery(al.delivery) + '</div>';
+    if (al.status === 'ATENDIDA') return '<div class="note ok" data-urg-estado="ATENDIDA"><b>Alarma atendida</b> · ' + esc(al.number) + ' · por <b>' + esc(al.attended_by || '') + '</b> el ' + hm(al.attended_at) +
+      ' · pedida por ' + quien(al) + ' el ' + hm(al.raised_at) + '<br><small>Atender no aprueba ni rechaza: la decisión se toma en la solicitud.</small></div>';
+    if (al.status === 'CANCELADA' && al.finished) return '<div class="note" data-urg-estado="FINALIZADA"><b>Alarma finalizada</b> · ' + esc(al.number) + ' · la autorización se resolvió (' + esc(al.finished.estado) + ') el ' + hm(al.finished.at) +
+      ' · no se envían más avisos · pedida por ' + quien(al) + ' el ' + hm(al.raised_at) + '</div>';
     return '<div class="note" data-urg-estado="' + esc(al.status) + '">Alarma ' + esc(al.number) + ' · ' + esc(al.status) + '</div>';
   }
-  async function wireUrgent(r) {
-    const slot = $('#rUrgent'); if (!slot || !api.comRequestAlarm || !(cfg.can_track || cfg.is_admin)) return;
+  // who: 'despacho' (Seguimiento / Historial del Administrador) o 'comercial' (SU solicitud desde «Mis solicitudes» o el Historial)
+  async function wireUrgent(r, who = 'despacho') {
+    const slot = $('#rUrgent'); if (!slot || !api.comRequestAlarm || !(who === 'comercial' ? cfg.can_request : (cfg.can_track || cfg.is_admin))) return;
     let al = null; try { al = await api.comRequestAlarm(r.id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } slot.innerHTML = '<p class="micro">No se pudo consultar la alarma: ' + esc(errMsg(e)) + '</p>'; return; }
     if (disposed || !document.body.contains(slot)) return;
     const puede = r.status === 'PENDIENTE' && !(al && al.status === 'PENDIENTE_ATENCION');
     slot.innerHTML = urgStatusHtml(al) + (puede ? '<button class="btn danger wfull" type="button" id="rUrgentBtn" style="min-height:48px">⚠ Solicitar aprobación urgente</button>' : '');
-    if (puede) $('#rUrgentBtn').onclick = () => openUrgent(r);
+    if (puede) $('#rUrgentBtn').onclick = () => openUrgent(r, who);
   }
-  function openUrgent(r) {
+  function openUrgent(r, who = 'despacho') {
     // abrir NO envía nada: el motivo se confirma; la operación tiene un identificador ESTABLE que se conserva en los reintentos
     const it = urgIntent(r.id) || { reason: '', op: 'sol-' + r.id.slice(0, 8) + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
     $('#comModal').innerHTML = '<div class="modalbg"><div class="modal" role="dialog" aria-modal="true" data-urg-modal><div class="sectionhead"><h2>Solicitar aprobación urgente</h2></div>' +
-      '<p class="micro">Autorización <b>' + esc(r.number) + '</b> · ' + esc(r.client.razon_social) + '</p><p class="micro">Se avisa al responsable configurado; si nadie la atiende en 3 minutos, se escala.</p>' +
+      '<p class="micro">Autorización <b>' + esc(r.number) + '</b> · ' + esc(r.client.razon_social) + '</p><p class="micro">' +
+      (who === 'comercial' ? 'Se avisa al aprobador asignado' + (r.assigned_approver ? ' (<b>' + esc(String(r.assigned_approver).split(' — ')[0]) + '</b>)' : '') + '; si nadie la atiende a tiempo, se escala como las alarmas de Despacho.'
+        : 'Se avisa al responsable configurado; si nadie la atiende en 3 minutos, se escala.') + '</p>' +
       '<label class="field"><span>MOTIVO (obligatorio)</span><textarea class="input" id="uReason" rows="3" maxlength="400" placeholder="Ej.: el cliente está esperando para cargar">' + esc(it.reason) + '</textarea></label>' +
       '<div class="note" id="uMsg" hidden></div>' +
       '<button class="btn primary wfull" type="button" id="uGo" style="min-height:48px;margin-top:10px">Confirmar y enviar alarma</button>' +
@@ -626,7 +647,8 @@ async function mount(api, me, host) {
         const res = await api.comAlarmRaiseRequest(r.id, reason, it.op);
         if (res && res.ok) {   // SOLO con el registro del servidor se confirma
           urgSave(r.id, null); $('#comModal').innerHTML = '';
-          toast(res.existing ? 'Ya había una alarma activa para esta autorización · Pendiente de atención' : 'Alarma enviada · Pendiente de atención');
+          toast(res.existing ? 'Ya había una alarma activa para esta autorización, pedida por ' + String(res.raised_by || '').split(' — ')[0] + ' · Pendiente de atención'
+            : 'Alarma enviada · Pendiente de atención' + (res.initial_user ? ' · aviso a ' + String(res.initial_user).split(' — ')[0] + (res.backup_reason ? ' (respaldo: ' + res.backup_reason + ')' : '') : '') + (res.delivery && res.delivery.campana === 'ERROR' ? ' · NO se pudo registrar el aviso' : ''));
           await render(); return;
         }
         if (res && res.code === 'NOT_PENDING') { urgSave(r.id, null); msg(esc(res.message) + ' <button class="btn outline" type="button" id="uSee">Ver estado actual</button>');

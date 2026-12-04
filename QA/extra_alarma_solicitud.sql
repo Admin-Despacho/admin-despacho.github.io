@@ -62,10 +62,10 @@ select pg_temp.as_sync(true); update public.profiles set sessions_revoked_at = n
 insert into as_checks select 'AS-05 SESIÓN REVOCADA: FORBIDDEN al emitir y al consultar el estado; no se crea alarma',
   r->>'error' like 'ERR FORBIDDEN%' and estado like 'ERR FORBIDDEN%' and not exists (select 1 from public.com_alarms where request_id = (select id from as_r5)), left(r->>'error', 40) from as_a5;
 -- ===== AS-06 · identificador MANIPULADO, rol sin permiso y motivo corto =====
-create temp table as_a6 as select pg_temp.as_raise(:'O', gen_random_uuid(), 'as-op-6a') inexistente, pg_temp.as_raise(:'C1', (select id from as_r5), 'as-op-6b') comercial,
+create temp table as_a6 as select pg_temp.as_raise(:'O', gen_random_uuid(), 'as-op-6a') inexistente, pg_temp.as_raise(:'C2', (select id from as_r5), 'as-op-6b') comercial,   -- 04/12/2026: un Comercial AJENO (C1 la cargó y desde 20261204000100 puede pedirla)
   pg_temp.as_raise(:'O', (select id from as_r5), 'as-op-6c', 'corto') motivo, pg_temp.as_raise(:'O', null, 'as-op-6d') nulo,
   pg_temp.as_u(:'C2', format('select public.com_alarm_request_detail(%L)::text', (select id from as_al1))) ajeno;
-insert into as_checks select 'AS-06 IDENTIFICADOR MANIPULADO (inexistente o nulo) → FORBIDDEN igual que sin acceso; Comercial sin com.track → FORBIDDEN; motivo corto → REASON_REQUIRED; un ajeno no abre la autorización desde una alarma',
+insert into as_checks select 'AS-06 IDENTIFICADOR MANIPULADO (inexistente o nulo) → FORBIDDEN igual que sin acceso; Comercial AJENO (no la cargó) → FORBIDDEN; motivo corto → REASON_REQUIRED; un ajeno no abre la autorización desde una alarma',
   inexistente->>'error' like 'ERR FORBIDDEN%' and nulo->>'error' like 'ERR FORBIDDEN%' and comercial->>'error' like 'ERR FORBIDDEN%' and motivo->>'error' like 'ERR REASON_REQUIRED%' and ajeno like 'ERR FORBIDDEN%'
   and not exists (select 1 from public.com_alarms where request_id = (select id from as_r5)), '' from as_a6;
 -- ===== AS-07 · la solicitud se RESOLVIÓ mientras el operario escribía =====

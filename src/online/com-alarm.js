@@ -76,7 +76,7 @@ function createComAlarm(api, me) {
     const key = a.id + ':' + (a.escalated_at ? 'E' : 'I');
     if (S.notified[key] || !document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
     S.notified[key] = true;
-    try { const n = new Notification('APROBACIÓN COMERCIAL URGENTE', { body: 'Pedido ' + a.order_ref + ' · solicitada por ' + nm(a.raised_by), tag: 'okd-com-alarm-' + a.id, renotify: true, requireInteraction: true });
+    try { const n = new Notification('APROBACIÓN COMERCIAL URGENTE', { body: (a.sheet_key === 'AUTORIZACION' ? 'Autorización ' : 'Pedido ') + a.order_ref + ' · solicitada por ' + nm(a.raised_by), tag: 'okd-com-alarm-' + a.id, renotify: true, requireInteraction: true });
       n.onclick = () => { window.focus(); n.close(); }; } catch (e) { }
   }
   // ---------- pantalla ----------

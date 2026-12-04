@@ -133,7 +133,15 @@ export const DemoCom = {
     if ((a.escalated_to || []).includes(me.id) && hasPerm(me, 'com.approve')) return 'ESCALAMIENTO';
     if (this._comAdmin(me)) return 'ADMINISTRADOR_GENERAL';
     if (a.raised_by === me.id && hasPerm(me, 'com.track')) return 'SOLICITANTE';
+    if (a.raised_by === me.id && hasPerm(me, 'com.request') && (this.db.com.requests || []).some(q => q.id === a.request_id && q.requested_by === me.id)) return 'SOLICITANTE';   // 04/12: el Comercial que la cargó
     return null; },
+  // 04/12/2026 (= servidor 20261204000100): la alarma activa FINALIZA cuando su autorización sale de PENDIENTE
+  _alarmCloseOnResolution(q, me) { (this.db.com.alarms || []).filter(a => a.request_id === q.id && a.status === 'PENDIENTE_ATENCION').forEach(a => {
+      a.status = 'CANCELADA'; a.version++; (this.db.com.alarmNotifs || []).filter(n => (this.db.com.alarmEvents || []).some(e => e.alarm_id === a.id && e.notification_id === n.id)).forEach(n => { n.read = true; n.push = 'SKIPPED'; });
+      this._alarmEvent(a, 'CANCELADA', me ? me.id : null, { motivo: 'FINALIZADA_POR_RESOLUCION', estado: q.status, resolvio: this._comName(q.decided_by || (me && me.id)) }); }); },
+  _alarmDelivery(a) { const ev = (this.db.com.alarmEvents || []).find(e => e.alarm_id === a.id && e.recipient_id === a.initial_user && e.kind === 'NOTIFICADO'), cr = (this.db.com.alarmEvents || []).find(e => e.alarm_id === a.id && e.kind === 'CREADA');
+    const n = ev && (this.db.com.alarmNotifs || []).find(x => x.id === ev.notification_id);
+    return { destinatario: this._comName(a.initial_user), campana: ev ? 'REGISTRADA' : 'SIN_REGISTRO', push: n ? (n.push || 'QUEUED') : null, push_error: null, dispositivos: null, origen: (cr && cr.destinatario_inicial) || 'CONFIGURADO' }; },
   _comName(id) { const u = (this.db.users || []).find(x => x.id === id); return u ? u.full_name + (u.role === 'ADMIN' ? ' — Administrador General' : u.role === 'COMERCIAL' ? ' — Comercial' : '') : null; },
   async comConfig() {
     const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me), a = c.assignments[me.id];
@@ -343,6 +351,7 @@ export const DemoCom = {
     c.notifs.filter(x => x.request_id === q.id && x.kind === 'NUEVA').forEach(x => { x.read = true; });
     this._comNotify(q, n, q.requested_by, ev, 'Autorización ' + q.number + ' · ' + ev.replace(/_/g, ' '), 'Resuelta por ' + this._comName(me.id) + (as === 'SUPLENTE_ADMIN' ? ' (asignada a ' + this._comName(q.assigned_approver_id) + ')' : ''));
     if (as === 'SUPLENTE_ADMIN') this._comNotify(q, n, q.assigned_approver_id, 'RESUELTA_POR_SUPLENTE', 'Autorización ' + q.number + ' resuelta por ' + this._comName(me.id), ev);
+    this._alarmCloseOnResolution(q, me);
     this._save(); return { id: q.id, status: st, decided_as: as, version: q.version };
   },
   async comRespond(id, version, accept, comment) {
@@ -414,7 +423,8 @@ export const DemoCom = {
   // ALARMA URGENTE DESDE LA SOLICITUD (= servidor 001300): sesión/rol → idempotencia → solicitud → PENDIENTE → motivo → UNA activa por solicitud → alta
   async comAlarmRaiseRequest(requestId, reason, opId) {
     this._net && this._net(); const me = await this._comMe(), c = this._com();
-    if (!(hasPerm(me, 'com.track') || this._comAdmin(me)) || !requestId) throw E('FORBIDDEN');
+    const despacho = hasPerm(me, 'com.track') || this._comAdmin(me);   // 04/12: también el Comercial (SOLO su solicitud: se verifica al leerla)
+    if (!(despacho || hasPerm(me, 'com.request')) || !requestId) throw E('FORBIDDEN');
     if (!opId || String(opId).trim().length < 6) throw E('BAD_OP', 'falta el identificador de la operación');
     c.alarms = c.alarms || []; c.alarmOps = c.alarmOps || {}; const key = 'SOL:' + requestId, prev = c.alarmOps[opId];
     if (prev) {
@@ -422,6 +432,7 @@ export const DemoCom = {
       return { ok: false, code: 'OP_ID_CONFLICT', message: 'Ese identificador de operación ya se usó para otra operación. Reintentá desde la pantalla.' };
     }
     const q = c.requests.find(x => x.id === requestId); if (!q) throw E('FORBIDDEN');
+    if (!despacho && q.requested_by !== me.id) throw E('FORBIDDEN');   // ajena = inexistente
     if (q.status !== 'PENDIENTE') {
       const result = { ok: false, code: 'NOT_PENDING', status: q.status, number: q.number, message: 'La autorización ' + q.number + ' ya no está pendiente de aprobación (' + q.status + '). No se envió la alarma.' };
       c.alarmOps[opId] = { user: me.id, ref: key, sheet: 'AUTORIZACION', alarm_id: null, result }; this._save(); return { ...result, repeated: false };
@@ -430,19 +441,24 @@ export const DemoCom = {
     // una alarma ACTIVA por AUTORIZACIÓN, identificada SOLO por su request_id (= servidor): otra autorización con el mismo pedido tiene la suya
     const act = c.alarms.find(a => a.status === 'PENDIENTE_ATENCION' && a.request_id === q.id);
     if (act) {
-      const result = { ok: true, existing: true, id: act.id, number: act.number, status: act.status, raised_at: act.raised_at, raised_by: this._comName(act.raised_by), escalated_at: act.escalated_at };
+      const result = { ok: true, existing: true, id: act.id, number: act.number, status: act.status, raised_at: act.raised_at, raised_by: this._comName(act.raised_by), escalated_at: act.escalated_at, initial_user: this._comName(act.initial_user) };
       c.alarmOps[opId] = { user: me.id, ref: key, sheet: 'AUTORIZACION', alarm_id: act.id, result };
       this._alarmEvent(act, 'DUPLICADA_EXISTENTE', me.id, { origen: 'SOLICITUD', op_id: opId }); this._save(); return { ...result, repeated: false };
     }
-    const ini = this._alarmInitial(); if (!ini) throw E('ALARM_NOT_CONFIGURED', 'falta configurar (o no está activo) el destinatario inicial de la alarma. Avisá al Administrador General.');
+    let ini, origen, motivoResp = null; const asg = (this.db.users || []).find(u => u.id === q.assigned_approver_id && u.status === 'ACTIVO' && hasPerm(u, 'com.approve'));
+    if (despacho) { ini = this._alarmInitial(); origen = 'CONFIGURADO'; }
+    else if (asg) { ini = asg.id; origen = 'APROBADOR_ASIGNADO'; }
+    else { ini = this._alarmInitial(); origen = 'RESPALDO_CONFIGURADO'; motivoResp = q.assigned_approver_id ? 'el aprobador asignado no está activo o no tiene permiso de aprobación' : 'la autorización no tiene aprobador asignado'; }
+    if (!ini) throw E('ALARM_NOT_CONFIGURED', origen === 'RESPALDO_CONFIGURADO' ? motivoResp + ' y falta configurar (o no está activo) el destinatario de respaldo de la alarma. Avisá al Administrador General.' : 'falta configurar (o no está activo) el destinatario inicial de la alarma. Avisá al Administrador General.');
     if (!this._alarmEscalation().length) throw E('ALARM_NOT_CONFIGURED', 'faltan destinatarios de escalamiento activos configurados. Avisá al Administrador General.');
     const now = new Date(), a = { id: 'alr-' + (c.alarms.length + 1), number: 'ALR-' + String(c.alarms.length + 1).padStart(6, '0'), order_ref: q.number, sheet_key: 'AUTORIZACION', request_id: q.id,
       branch: q.branch || q.cartera_label, client_name: q.client.razon_social, client_cuit: q.client.cuit, client_source: 'SOLICITUD_COMERCIAL', reason: String(reason).trim(), raised_by: me.id,
       raised_at: now.toISOString(), initial_user: ini, escalate_at: new Date(now.getTime() + 180000).toISOString(), escalated_at: null, escalated_to: [], status: 'PENDIENTE_ATENCION', attended_by: null, attended_at: null, op_id: opId, version: 1 };
-    c.alarms.push(a); this._alarmEvent(a, 'CREADA', me.id, { origen: 'SOLICITUD', solicitud: q.number, motivo: a.reason });
-    const result = { ok: true, existing: false, id: a.id, number: a.number, status: 'PENDIENTE_ATENCION', escalate_at: a.escalate_at, raised_at: a.raised_at, raised_by: this._comName(me.id) };
-    c.alarmOps[opId] = { user: me.id, ref: key, sheet: 'AUTORIZACION', alarm_id: a.id, result };
+    c.alarms.push(a); this._alarmEvent(a, 'CREADA', me.id, { origen: 'SOLICITUD', solicitud: q.number, motivo: a.reason, pedida_por: despacho ? 'DESPACHO' : 'COMERCIAL', destinatario_inicial: origen, motivo_respaldo: motivoResp });
     this._alarmNotify(a, ini, 'COM_ALARMA', 'APROBACIÓN COMERCIAL URGENTE', 'Autorización ' + q.number + (a.client_name ? ' · ' + a.client_name : '') + ' · solicitada por ' + me.full_name + ' · tocá para ATENDER', me.id);
+    const result = { ok: true, existing: false, id: a.id, number: a.number, status: 'PENDIENTE_ATENCION', escalate_at: a.escalate_at, raised_at: a.raised_at, raised_by: this._comName(me.id),
+      initial_user: this._comName(ini), initial_source: origen, backup_reason: motivoResp, delivery: this._alarmDelivery(a) };
+    c.alarmOps[opId] = { user: me.id, ref: key, sheet: 'AUTORIZACION', alarm_id: a.id, result };
     this._save(); return { ...result, repeated: false };
   },
   async comRequestAlarm(requestId) {
@@ -453,7 +469,11 @@ export const DemoCom = {
       .sort((x, y) => (y.status === 'PENDIENTE_ATENCION') - (x.status === 'PENDIENTE_ATENCION') || y.raised_at.localeCompare(x.raised_at)), a = L[0];
     if (!a) return null;
     return { id: a.id, number: a.number, status: a.status, origen: a.sheet_key === 'AUTORIZACION' ? 'SOLICITUD' : 'REVISAR', raised_by: this._comName(a.raised_by), raised_at: a.raised_at,
-      initial_user: this._comName(a.initial_user), escalated_at: a.escalated_at, attended_by: a.attended_by ? this._comName(a.attended_by) : null, attended_at: a.attended_at, request_status: q.status };
+      initial_user: this._comName(a.initial_user), escalated_at: a.escalated_at, attended_by: a.attended_by ? this._comName(a.attended_by) : null, attended_at: a.attended_at, request_status: q.status,
+      raised_by_role: (() => { const u = (this.db.users || []).find(x => x.id === a.raised_by); return u && hasPerm(u, 'com.track') ? 'DESPACHO' : u && u.role === 'ADMIN' ? 'ADMINISTRADOR' : 'COMERCIAL'; })(),
+      finished: (() => { const e = (c.alarmEvents || []).filter(x => x.alarm_id === a.id && x.kind === 'CANCELADA' && x.motivo === 'FINALIZADA_POR_RESOLUCION').pop(); return e ? { at: e.at, estado: e.estado, resolvio: e.resolvio } : null; })(),
+      delivery: this._alarmDelivery(a),
+      can_raise: q.status === 'PENDIENTE' && a.status !== 'PENDIENTE_ATENCION' && (hasPerm(me, 'com.track') || this._comAdmin(me) || (q.requested_by === me.id && hasPerm(me, 'com.request'))) };
   },
   async comAlarmRequestDetail(alarmId) {
     const me = await this._comMe(), c = this._com(), a = (c.alarms || []).find(x => x.id === alarmId);
@@ -507,6 +527,8 @@ export const DemoCom = {
     const a = (c.alarms || []).find(x => x.id === id); if (!a) throw E('NOT_FOUND');
     const r0 = this._alarmRole(a, me), como = r0 === 'SOLICITANTE' ? null : r0;
     if (!como) { this._alarmEvent(a, 'INTENTO_ATENDER_RECHAZADO', me.id, { motivo: 'sin autorización' }); this._save(); return { ok: false, code: 'FORBIDDEN', message: 'No sos destinatario de esta alarma.' }; }
+    if (a.status === 'CANCELADA') { const q = c.requests.find(x => x.id === a.request_id); return { ok: false, code: 'FINALIZADA', id: a.id, number: a.number, status: a.status, request_id: a.request_id,
+      message: 'La alarma ' + a.number + ' finalizó: la autorización ' + (q ? q.number + ' ya se resolvió (' + q.status + ')' : 'ya se resolvió') + '. No hace falta atenderla.' }; }
     if (a.status !== 'PENDIENTE_ATENCION') { this._save(); throw E('CONFLICT', 'la alarma ya fue atendida por ' + (this._comName(a.attended_by) || '—')); }   // O-AL-05: solo si ya fue atendida
     Object.assign(a, { status: 'ATENDIDA', attended_by: me.id, attended_at: new Date().toISOString(), attended_as: como, seconds_to_attend: Math.round((Date.now() - Date.parse(a.raised_at)) / 1000), version: a.version + 1 });
     this._alarmEvent(a, 'ATENDIDA', me.id, { como, segundos: a.seconds_to_attend, escalada: !!a.escalated_at });
