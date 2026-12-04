@@ -87,7 +87,7 @@ insert into public.financing_plans(client_key, client_name, comp, comp_label, st
 set session_replication_role = origin;
 `;
 const R = []; const res = (n, ok, d = '') => R.push({ n, ok: !!ok, d: typeof d === 'string' ? d : JSON.stringify(d) });
-const B = await base({ aplicar: [MIG] });
+const B = await base({ aplicar: process.env.UNCLIC_MIGS ? process.env.UNCLIC_MIGS.split(',') : [MIG] });   // UNCLIC_MIGS: p. ej. 03,04,05
 const q = async (s, a = []) => (await B.c.query(s, a)).rows;
 const hf = async (u, sql) => (await q(`select tst.hf($1::uuid, $2) r`, [u, sql]))[0].r;
 const draft = async (sheet, ords, rows) => { const r = await hf(OP, `select public.reserve_orders('${sheet}', array[${ords.map(o => `'${o}'`).join(',')}])::text`);

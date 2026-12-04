@@ -579,6 +579,7 @@ const CalculationEngine = {
     return { list, old: sum('old'), valid: sum('valid'), undated: sum('undated'), visible };
   },
   computeAll(rows) {
+    rows.forEach(r => Money.restaurarMarca(r));   // 03/12/2026: la marca del operario manda (borradores con la marca anulada por el piso anterior)
     const auto = rows.filter(r => r.auto);
     // 1) datos base de cada entrega
     auto.forEach(r => { r.calc = this.base(r); });
@@ -1551,12 +1552,14 @@ const Publisher = {
   },
   // UN CLIC · pisos del SERVIDOR para TODA la hoja (una llamada) y corrección de las filas: la nota que causa el faltante queda SIN aplicar
   // (se libera su reserva) y la parte que siga corta se sube a su piso. Hoja, PDF y Excel salen de estas mismas filas.
-  async ajustarPisos(rows, carrier, responsable) {
+  async ajustarPisos(rows, carrier, responsable, previa) {   // previa: al ABRIR la vista previa (no libera notas: eso queda para la publicación)
     const nb = window.OKD_BRIDGE && window.OKD_BRIDGE.noc; if (!nb || !nb.floors) return [];   // mismo puente de notas que usa el resto del Constructor
+    try { await RouteStore.flush(); } catch (e) { }   // 03/12/2026: el servidor lee las marcas «cobrado» del borrador guardado: primero se guarda lo que ve el operario
     let fl; try { fl = await nb.floors({ sheet_key: RouteStore.sheetId, stops: (await this.payload(carrier, responsable)).stops }); } catch (e) { return []; }   // sin respuesta: controla la publicación
     const avisos = [], ars = v => '$' + Number(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     for (const f of (Array.isArray(fl) ? fl : [])) {
       const r = rows[f.i]; if (!r) continue;
+      if (previa && (r.nocApplied > 0 || r.cobradoMain !== 'Sí')) continue;   // vista previa: solo las filas con «Mercadería cobrada» (el resto, como siempre, al publicar)
       const fm = Number(f.floor_main) || 0, fs = Number(f.floor_ship) || 0, n0 = Money.net(r);
       const sinPiso = (f.desconocidos || []).length > 0;   // piso no verificable: no se puede afirmar que la nota lo respeta → se descarta
       if ((sinPiso || Number(n0.main || 0) < fm - 0.004 || Number(n0.ship || 0) < fs - 0.004) && r.nocApplied > 0) {
@@ -1617,6 +1620,9 @@ const Publisher = {
     if (carrier && b.template) { try { tpl = await b.template(carrier.id); } catch (e) { tplErr = e.message || String(e); } }
     this.tplErr = tplErr ? { carrier: carrier.name, msg: tplErr } : null;
     await FinancingPlans.forClients(rows.filter(r => (!r.stopType || r.stopType === 'PEDIDO')).map(rowKey)); // espera la sincronización de financiación pendiente
+    // 03/12/2026 · UN IMPORTE FINAL POR PARADA antes del clic: el saldo exigible del servidor (p. ej. la factura ordinaria de un pedido con
+    // financiación propia y «Mercadería cobrada») se aplica YA en la vista previa y en la tabla; el aviso queda en la ventana.
+    let previaPisos = []; if (rows.some(r => r.cobradoMain === 'Sí')) try { previaPisos = await this.ajustarPisos(rows, carrier, null, true); if (previaPisos.length && typeof UI !== 'undefined' && UI.renderTable) UI.renderTable(); } catch (e) { previaPisos = []; }
     const ready = this.readiness(rows, carrier, resp, bad, vehicles, external);
     const nocInfo = await this.nocDetect(rows); // estado REAL de cada NOC en el servidor (nunca solo el Excel)
     const blockMsg = this.blockFor({ carrier, names, external, resp }, bad);
@@ -1628,6 +1634,7 @@ const Publisher = {
       (carrier && carrier.kind === 'INTERNO' && vehicles.length ? '<label>Vehículo (obligatorio) <select class="ed" id="pubVeh">' + vehicles.map(v => '<option value="' + v.id + '">' + esc(v.name + ' · ' + v.plate) + '</option>').join('') + '</select></label>' : '') +
       '<p class="shiperr" id="pubBlock"' + (blockMsg ? '' : ' hidden') + '>' + esc(blockMsg) + '</p>' +
       this.readyHtml(ready, bad) +
+      (previaPisos.length ? '<p class="rp-note" id="pubPisos">' + previaPisos.map(esc).join('<br>') + '</p>' : '') +
       '<div class="bulwrap"><table class="bultab"><thead><tr><th>PARADA</th><th>BULTOS</th></tr></thead><tbody>' + rows.map((r, i) => '<tr><td>' + esc(r.cliente) + ' <small>' + esc(r.mainOrder || '') + '</small></td><td><input class="ed" data-bul="' + i + '" inputmode="numeric" placeholder="opcional" value="' + (Number.isInteger(parseInt(r.bultos, 10)) && parseInt(r.bultos, 10) >= 0 ? parseInt(r.bultos, 10) : '') + '"></td></tr>').join('') +
       '</tbody></table><p class="sheetsum" id="pubSum">' + sheetSummary(rows) + '</p></div>' +
       this.finHtml(rows) + this.nocHtml(rows, nocInfo) +
@@ -2145,6 +2152,12 @@ const Txt = {
       return row.auto || row.montoManual ? base.concat([L('', 'SALDO NO ENCONTRADO / REVISAR')]) : base;
     }
     const tot = L('TOTAL:', ars(p.total), 'total');
+    // 03/12/2026: mercadería cobrada → «MERCADERÍA COBRADA»; se cobra solo el envío pendiente (o $ 0,00). Ningún importe manual la vuelve a sumar.
+    if (k.m) {
+      if (!row.hasShip || (!k.s && !(p.ship > 0))) return [L('', 'MERCADERÍA COBRADA', 'muted'), tot];
+      if (k.s) return [L('', 'MERCADERÍA COBRADA', 'muted'), L('ENVÍO:', 'COBRADO', 'muted'), tot];
+      return [L('', 'MERCADERÍA COBRADA', 'muted'), L(mS + ' — ENVÍO:', ars(p.ship), 'ship'), tot];
+    }
     if (p.noc > 0) {   // con nota de crédito: medio + importe A COBRAR (mercadería y envío netos); sin detalle de la nota
       if (p.total === 0) return [L('', 'NO COBRAR · saldo cubierto'), tot];
       if (!row.hasShip) return [L('', mM + ' ' + ars(p.main))];
@@ -2152,12 +2165,8 @@ const Txt = {
       if (this.samePay(row)) return [L('', mM), L('MERCADERÍA:', ars(p.main)), L('ENVÍO:', ars(p.ship), 'ship'), tot];
       return [L(mM + ' — MERCADERÍA:', ars(p.main)), L(mS + ' — ENVÍO:', ars(p.ship), 'ship'), tot];
     }
-    if (!row.hasShip) {
-      if (k.m && !row.montoManual) return [L('', 'SIN COBRO'), tot];
-      return [L('', mM + ' ' + ars(p.main))];
-    }
-    if (p.total === 0 && (k.m || k.s)) return [L('', 'SIN COBRO'), tot];
-    if (p.main === 0 && k.m) return [L('', mS), L('ENVÍO:', ars(p.ship), 'ship'), L('MERCADERÍA:', 'COBRADA', 'muted'), tot];
+    if (!row.hasShip) return [L('', mM + ' ' + ars(p.main))];
+    if (p.total === 0 && k.s) return [L('', 'SIN COBRO'), tot];
     if (p.ship === 0 && k.s) return [L('', mM), L('MERCADERÍA:', ars(p.main)), L('ENVÍO:', 'COBRADO', 'muted'), tot];
     if (this.samePay(row)) return [L('', mM), L('MERCADERÍA:', ars(p.main)), L('ENVÍO:', ars(p.ship), 'ship'), tot];
     return [L(mM + ' — MERCADERÍA:', ars(p.main)), L(mS + ' — ENVÍO:', ars(p.ship), 'ship'), tot];
@@ -2174,6 +2183,18 @@ const Txt = {
    Monto sugerido (sistema) ≠ monto final (lo que se cobra). Si el operador edita el MONTO,
    ese importe manda en toda la app hasta que use "↻ Usar monto sugerido". */
 const Money = {
+  // 03/12/2026 · «Mercadería cobrada» MANDA. Hasta esta versión, al publicar, el piso del servidor anulaba la marca (cobradoMain 'Sí' → 'No',
+  // guardando cobradoMainOrig) y fijaba la mercadería en el saldo. Un borrador así se restaura UNA vez: vuelve la marca y se quita ese importe
+  // del sistema (nunca un importe que escribió el operario). Si el pedido tiene financiación propia con una factura ordinaria, el piso
+  // del servidor vuelve a fijar la parte ordinaria al publicar.
+  restaurarMarca(row) {
+    if (!row || row.cobradoMainOrig !== 'Sí' || row.cobradoMain === 'Sí') return false;
+    const sis = row.saldoRevisado && row.saldoRevisado.by === 'saldo exigible (servidor)';
+    if (!sis) return false;
+    row.cobradoMain = 'Sí'; delete row.cobradoMainOrig;
+    row.montoManual = false; delete row.montoMercaderiaManual; delete row.saldoRevisado;
+    return true;
+  },
   cob(row) { return { m: row.cobradoMain === 'Sí', s: !!row.hasShip && row.cobradoShip === 'Sí' }; },
   // Sugeridos del sistema por concepto (sin considerar Cobrado)
   sug(row) {
@@ -3009,7 +3030,7 @@ const UI = {
     const row = RouteStore.find(t.closest('tr').dataset.id); if (!row) return;
     if (f === 'sale') { row.sale = t.checked; t.closest('tr').classList.toggle('off', !row.sale); this.renderCards(); RouteStore.save(); return; }
     if (f === 'cobradoMain' || f === 'cobradoShip') {
-      row[f] = t.value;
+      row[f] = t.value; if (f === 'cobradoMain') delete row.cobradoMainOrig;   // la marca vigente es la que elige el operario
       Money.apply(row); // si hay monto manual se conserva; solo cambia cómo se distribuye
       RouteStore.log({ tipo: 'cobrado', pedido: row.mainOrder, concepto: f === 'cobradoMain' ? 'mercadería' : 'envío', valor: t.value });
       RouteStore.save(); this.replaceRow(row); return;

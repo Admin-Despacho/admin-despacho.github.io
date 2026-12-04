@@ -9,7 +9,9 @@ const [DIR = '/tmp/un_clic_fix', PORT = '55462'] = process.argv.slice(2);
 const MIG = 'propuestas/noc_saldo/03_publicar_en_un_clic_piso.sql';
 const OP = 'e0000000-0000-0000-0000-000000000005', OTRO = 'e0000000-0000-0000-0000-000000000006';
 const D = JSON.parse(readFileSync(DIR + '/datos_servidor.json', 'utf8'));
-const B = await base({ dir: '/tmp/okd-puente', port: 55449, aplicar: [MIG] });
+// PUENTE_MIGS (opcional): migraciones a aplicar, separadas por coma (p. ej. producción del 03/12 = 03 + 04; con la corrección: + 05)
+const MIGS = process.env.PUENTE_MIGS ? process.env.PUENTE_MIGS.split(',') : [MIG];
+const B = await base({ dir: process.env.PUENTE_DIR || '/tmp/okd-puente', port: Number(process.env.PUENTE_PG_PORT || 55449), aplicar: MIGS });
 const q = async (s, a = []) => (await B.c.query(s, a)).rows;
 const lit = x => "'" + String(x).replace(/'/g, "''") + "'";
 await q(`create schema if not exists tst;

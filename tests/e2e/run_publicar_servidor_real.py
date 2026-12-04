@@ -118,7 +118,7 @@ async def main():
             res('SR-07 el servidor RECHAZÓ dentro de la publicación solo lo que correspondía (reserva sobrante) y el Constructor lo resolvió en la MISMA acción; ningún importe por debajo del piso llegó a guardarse',
                 all(m >= EXP[o][0] - 0.004 and e >= EXP[o][1] - 0.004 for o, m, e in guardada) and all('NOC_PISO' not in x for x in c['rechazos']), c['rechazos'])
             res('SR-08 pisos de toda la hoja pedidos al servidor en lote (1 consulta por intento) y publicación enviada una vez por intento',
-                1 <= c['floors'] <= 2 and (c['publish'] + c['dispatch']) <= 2, c)
+                1 <= c['floors'] <= 3 and (c['publish'] + c['dispatch']) <= 2, c)   # 03/12/2026: +1 consulta (de solo lectura) al abrir la vista previa si hay «Mercadería cobrada»
           finally: await b.close()
     finally:
         srv.terminate(); pp.terminate()
