@@ -110,6 +110,16 @@ try {
   let guard = ''; try { await q(readFileSync(M05, 'utf8')); } catch (e) { guard = e.message; } await q('rollback').catch(() => {});
   res('M5-11 aplicar 05 dos veces: se detiene con BASE_CAMBIADA y no modifica nada', /BASE_CAMBIADA/.test(guard) && (await md5s()).a !== PROD.a, guard.slice(0, 120));
   const antes = (await q(`select count(*)::int n, sum(merchandise_amount + shipping_fee)::float t from public.route_stops`))[0];
+  await q(readFileSync('propuestas/noc_saldo/07_cobranza_por_concepto.sql','utf8'));
+  for (const [merc, envio, esperadoM, esperadoE] of [
+    ['Sí','Sí',0,0], ['Sí','No',0,1200], ['No','Sí',100000,0], ['No','No',100000,1200]
+  ]) {
+    const key = 'Q7-' + merc + '-' + envio;
+    await draft(key, ['47810','47811'], [{mainOrder:'47810',shipOrder:'47811',cobradoMain:merc,cobradoShip:envio,shipCostManual:true,shipCost:1200}]);
+    const f = await floors(key, SE);
+    res(key, f[0].floor_main == esperadoM && f[0].floor_ship == esperadoE,F(f));
+  }
+  await q(readFileSync('propuestas/noc_saldo/REVERTIR_07_cobranza_por_concepto.sql','utf8'));
   await q(readFileSync('propuestas/noc_saldo/REVERTIR_06_marca_cobrada_pedido_mixto.sql','utf8'));
   await q(readFileSync(R05, 'utf8'));
   const m2 = await md5s(), desp = (await q(`select count(*)::int n, sum(merchandise_amount + shipping_fee)::float t from public.route_stops`))[0];
@@ -120,5 +130,5 @@ try {
 } catch (e) { res('ERROR', false, e.stack || e.message); }
 finally { await B.fin(); }
 const ok = R.filter(r => r.ok).length;
-console.log(`TOTAL ${ok} PASS / ${R.length - ok} FAIL · esperados 14`);
-process.exit(R.length === 14 && ok === 14 ? 0 : 1);
+console.log(`TOTAL ${ok} PASS / ${R.length - ok} FAIL · esperados 18`);
+process.exit(R.length === 18 && ok === 18 ? 0 : 1);

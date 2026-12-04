@@ -19,7 +19,7 @@ OUT = os.path.join(os.path.dirname(__file__), 'out'); os.makedirs(OUT, exist_ok=
 ORD = ['27809', '27787', '27803', '27810', '27812', '27654', '27820']
 MARCA = ['27809', '27787', '27803', '27810', '27812', '27820']          # «Mercadería: Sí» (el operario)
 # esperado (mercadería, envío) por parada
-EXP = {'27809': (0, 0), '27787': (0, 0), '27803': (0, 0), '27810': (0, 3500.00), '27812': (0, 0), '27654': (551226.06, 0), '27820': (20000.00, 2000.00)}
+EXP = {'27809': (0, 0), '27787': (0, 0), '27803': (0, 0), '27810': (0, 3500.00), '27812': (0, 0), '27654': (551226.06, 0), '27820': (0, 2000.00)}
 TOTAL = round(sum(m + e for m, e in EXP.values()), 2)
 ANTES = ['219.989,00', '228.460,00', '58.433,60', '286.893,60', '103.500,00', '82.500,00', '100.000,00', '80.000,00']   # importes que la falla imprimía
 R = []; EXPECTED = 10
@@ -35,8 +35,8 @@ def revisar_pdf(texto):
     falt = []
     if t.count(ars(TOTAL)) < 2: falt.append('TOTAL A COBRAR ' + ars(TOTAL) + ' en encabezado y pie')
     if not re.search(r'TOTAL CLIENTE: QA CLIENTE DOS · 2 entregas \$ 0,00', t): falt.append('subtotal QA CLIENTE DOS = $ 0,00')
-    if t.count('MERCADERÍA COBRADA') != len(MARCA) - 1: falt.append('«MERCADERÍA COBRADA» %d veces (esperadas %d)' % (t.count('MERCADERÍA COBRADA'), len(MARCA) - 1))
-    for x in ('$ 3.500,00', '$ 551.226,06', '$ 22.000,00', '$ 20.000,00', '$ 2.000,00'):
+    if t.count('MERCADERÍA COBRADA') != len(MARCA): falt.append('«MERCADERÍA COBRADA» %d veces (esperadas %d)' % (t.count('MERCADERÍA COBRADA'), len(MARCA)))
+    for x in ('$ 3.500,00', '$ 551.226,06', '$ 2.000,00'):
         if x not in t: falt.append(x)
     sobran = [x for x in ANTES if x in t]
     return falt, sobran, t
@@ -101,9 +101,9 @@ async def main():
             boton_txt = 'PUBLICAR HOJA' if MODO == 'publicar' else 'DESPACHAR E IMPRIMIR'
             res(f'CB-01 «{boton_txt}» habilitado y UNA acción, sin aprobaciones, confirmaciones ni bloqueos nuevos (diálogos del navegador: {len(dialogos)})',
                 boton['ok'] and boton_txt in (boton['t'] or '').upper() and not err and not dialogos and srvh['hojas'] == 1, {'boton': boton, 'error': err, 'dialogos': dialogos, 'hojas': srvh['hojas'], 'seg': seg, 'llamadas': c})
-            res('CB-02 la marca del operario se conserva al reabrir el borrador (incluido el BORRADOR ANTIGUO con la marca anulada y el importe manual previo) y la VISTA PREVIA ya muestra el importe final de cada parada (27820: aviso de la factura ordinaria)',
-                [[x[0], x[2], x[3]] for x in ctor0] == esperado and all(x[1] == 'Sí' for x in marcas if x[0] in MARCA) and '27820' in aviso_previa, {'marcas al reabrir': marcas, 'vista previa': ctor0, 'aviso': aviso_previa})
-            res('CB-03 PARADA GUARDADA (servidor real, route_stops): 27809 · 27787 · 27803 = $ 0,00 · 27810 = solo envío $ 3.500,00 · 27812 = $ 0,00 (envío pago) · 27654 = $ 551.226,06 completa · 27820 = factura ordinaria $ 20.000,00 + envío $ 2.000,00 (la financiada con marca no se cobra)',
+            res('CB-02 la marca del operario se conserva al reabrir el borrador (incluido el BORRADOR ANTIGUO con la marca anulada y el importe manual previo) y la VISTA PREVIA ya muestra el importe final de cada parada',
+                [[x[0], x[2], x[3]] for x in ctor0] == esperado and all(x[1] == 'Sí' for x in marcas if x[0] in MARCA), {'marcas al reabrir': marcas, 'vista previa': ctor0, 'aviso': aviso_previa})
+            res('CB-03 PARADA GUARDADA (servidor real, route_stops): 27809 · 27787 · 27803 = $ 0,00 · 27810 = solo envío $ 3.500,00 · 27812 = $ 0,00 (envío pago) · 27654 = $ 551.226,06 completa · 27820 = solo envío $ 2.000,00',
                 guardada == esperado, {'servidor': guardada, 'esperado': esperado})
             pdfm = await pg.evaluate('(rs)=>(rs||[]).map(x=>{const n=Money.net(x); return [String(x.mainOrder), Math.round((n.main||0)*100)/100, Math.round((n.ship||0)*100)/100]})', srvh.get('pdf') or [])
             demo = await pg.evaluate(f'''async()=>{{ const db=window.OKD_ONLINE.api.db; const rs=(db.routes2||[]).filter(x=>x.sheet_key==="{sid}"); if(!rs.length) return {{n:0}};
@@ -115,7 +115,7 @@ async def main():
             iguales = {'Constructor': fin == esperado, 'Ver hoja (paradas)': demo.get('ver') == esperado, 'parada guardada': guardada == esperado, 'modelo del PDF': pdfm == esperado, 'total del modelo': demo.get('total') == TOTAL}
             res(f'CB-04 AL CENTAVO: Constructor = parada guardada = Ver hoja = modelo del PDF · total {ars(TOTAL)}', all(iguales.values()), {'iguales': iguales, 'ver': demo.get('ver'), 'pdf': pdfm, 'total': demo.get('total')})
             fil = {f[0]: f for f in demo.get('filas', [])}
-            textos_ok = all(fil.get(o, ['', '', ''])[2].startswith('MERCADERÍA COBRADA') for o in MARCA if o != '27820') and 'MERCADERÍA COBRADA' not in fil.get('27654', ['', '', 'MERCADERÍA COBRADA'])[2] \
+            textos_ok = all(fil.get(o, ['', '', ''])[2].startswith('MERCADERÍA COBRADA') for o in MARCA) and 'MERCADERÍA COBRADA' not in fil.get('27654', ['', '', 'MERCADERÍA COBRADA'])[2] \
                 and fil.get('27810', ['', '', ''])[2].endswith('— ENVÍO: $ 3.500,00 | TOTAL: $ 3.500,00') and fil.get('27812', ['', '', ''])[2] == 'MERCADERÍA COBRADA | ENVÍO: COBRADO | TOTAL: $ 0,00' \
                 and fil.get('27787', ['', '', ''])[2] == 'MERCADERÍA COBRADA | TOTAL: $ 0,00' and all(fil.get(o, ['', ''])[1] == ars(EXP[o][0] + EXP[o][1]) for o in ORD)
             res('CB-05 MONTO y MODO DE PAGO de cada fila: «MERCADERÍA COBRADA» y solo lo que queda por cobrar (el texto manual «SIMPLY $ 228.460,00» del borrador antiguo no vuelve)', textos_ok, demo.get('filas'))
@@ -131,7 +131,7 @@ async def main():
             await pg.click('#vhFullSec > summary'); await pg.wait_for_timeout(900)   # «ACCIONES Y DETALLE COMPLETO»: la hoja publicada y sus PDF
             vh = re.sub(r'\s+', ' ', await pg.evaluate('()=>(document.querySelector("#hSheet")||{innerText:""}).innerText'))
             await pg.locator('#hSheet').screenshot(path=os.path.join(OUT, f'cobrada_{MODO}_ver_hoja.png'))
-            vh_ok = vh.count('MERCADERÍA COBRADA') >= len(MARCA) - 1 and ars(551226.06) in vh and not any(x in vh for x in ANTES)
+            vh_ok = vh.count('MERCADERÍA COBRADA') >= len(MARCA) and ars(551226.06) in vh and not any(x in vh for x in ANTES)
             res('CB-07 VER HOJA (app): las mismas filas con «MERCADERÍA COBRADA» y sin los importes de la falla', vh_ok, vh[:700])
             async with pg.expect_download(timeout=20000) as dl:
                 await pg.locator('#hPdfs [data-pdf]').first.click()
