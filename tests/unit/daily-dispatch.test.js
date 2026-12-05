@@ -7,7 +7,19 @@ const pdf=new TextEncoder().encode('%PDF-1.4\n%%EOF');
 const args={key:'test-1',from:'fgutierrez@okaccesorios.com',to:['a@example.com'],cc:['b@example.com','a@example.com'],subject:'Informe',html:'<p>Informe</p>',text:'Informe',attachments:[{name:'Hoja_1.pdf',bytes:pdf},{name:'Hoja_2.pdf',bytes:pdf}],maxMimeBytes:100000};
 describe('informe diario',()=>{
  it('separa pedidos de traslados y excluye monto espurio',()=>{const t=summarizeDay([route]).total;expect(t.orders).toBe(1);expect(t.transfers).toBe(2);expect(t.amount).toBe(125050);expect(t.packages).toBe(2);expect(t.missingPackages).toBe(1);});
- it('rechaza parada omitida y hoja repetida',()=>{const r=structuredClone(route);r.sheet_snapshot.pdf_model.items.pop();expect(()=>summarizeDay([r])).toThrow('PARADA_NO_CONCILIADA');expect(()=>summarizeDay([route,route])).toThrow('HOJA_DUPLICADA');});
+ it('incluye la hoja no conciliada en Revisar y cuenta la hoja válida una sola vez',()=>{
+   const broken=structuredClone(route);broken.number='02-000001';broken.sheet_snapshot.pdf_model.items.pop();
+   const report=summarizeDay([broken,route,route]);
+   expect(report.rows).toHaveLength(2);expect(report.total.amount).toBe(125050);
+   const mail=renderDailyDispatch({day:'2026-12-04',time:'21:00',report});
+   for(const body of [mail.html,mail.text]){expect(body).toContain('Revisar');expect(body).toContain('Total parcial');expect(body).not.toContain('undefined');}
+ });
+ it('informa una fila sin número por $2.000 en el mismo correo',()=>{
+   const r=structuredClone(route);r.sheet_snapshot.pdf_model.items.push({type:'row',r:{id:3,monto:2000}});
+   const report=summarizeDay([r]);expect(report.total.amount).toBe(325050);
+   const mail=renderDailyDispatch({day:'2026-12-04',time:'21:00',report});
+   for(const body of [mail.html,mail.text]){expect(body).toContain('Revisar');expect(body).toContain('Pedido sin número');}
+ });
  it('escapa HTML y distingue el importe no cobrado',()=>{const body=renderDailyDispatch({day:'2026-11-18',time:'16:45',report:summarizeDay([route])});expect(body.html).toContain('&lt;script&gt;');expect(body.html).not.toContain('<script>');expect(body.html).toContain('No incluye traslados');});
  it('genera un MIME determinista con todos los PDF y CC sin duplicados',async()=>{const a=await buildDailyMime(args),b=await buildDailyMime(args);expect(a.fingerprint).toBe(b.fingerprint);expect(a.raw).toContain('Cc: <b@example.com>');expect(a.raw).not.toMatch(/^Bcc:/mi);expect(a.raw.match(/Content-Disposition: attachment/g)).toHaveLength(2);});
  it('bloquea adjuntos ausentes, inválidos o demasiado grandes',async()=>{await expect(buildDailyMime({...args,attachments:[]})).rejects.toThrow();await expect(buildDailyMime({...args,attachments:[{name:'a.pdf',bytes:new Uint8Array(10)}]})).rejects.toThrow('PDF_INVALIDO');await expect(buildDailyMime({...args,maxMimeBytes:10})).rejects.toThrow('LIMITE_ADJUNTOS_SUPERADO');});
