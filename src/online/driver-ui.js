@@ -2,6 +2,7 @@
 // Offline básico: cambios locales + cola con op_id (el servidor ignora un op_id repetido) + sincronización al volver.
 import { canSwitch, switcherHtml } from './role-view.js';
 import { esc } from './util.js';
+import { cobroDemo, mostrarCobroDemo } from './simply-demo.js';
 import { docError } from './receiver-doc.js';   // V4.28: DNI / CUIL / CUIT
 import { ROLE_LABEL } from '../../supabase/functions/_shared/rules.js';
 import { openAccount } from './account-ui.js';
@@ -374,6 +375,13 @@ export class DriverApp {
       (running && (!internal || r.depot_arrived_at) ? '<button class="btn go" type="button" id="drvFin"' + (pend ? ' disabled' : '') + '>FINALIZAR HOJA</button>' + (pend ? '<small>' + (pend === 1 ? 'Falta 1 ' + stopNoun(r, 1) : 'Faltan ' + pend + ' ' + stopNoun(r, pend)) + ' por resolver.</small>' : '') : '') +
       (closed ? '<b class="drv-closed">HOJA FINALIZADA · solo lectura</b><button class="btn dark" type="button" id="drvPdf">DESCARGAR PDF</button>' +
         (!this.readOnly && this.canReturn(r) ? '<button class="btn soft" type="button" id="drvRet">DEVOLVER HOJA</button><div class="drv-form" id="drvRetForm" hidden><input class="ed" id="drvRetWhy" placeholder="Motivo (obligatorio)"><button class="btn dark" type="button" id="drvRetGo">ENVIAR SOLICITUD</button><span class="shiperr" hidden></span></div>' : '') : '') + '</div>';
+    if (this.api.mode === 'demo' && running && !internal) {
+      const stops = new Map(r.stops.map(stop => [String(stop.id), stop]));
+      el.querySelectorAll('.drv-stop[data-s]').forEach(box => {
+        const stop = stops.get(box.dataset.s);
+        if (stop) mostrarCobroDemo(box, this.me, r, stop, cobroDemo(this.api.mode, this.me, this.readOnly, r, stop));
+      });
+    }
     el.querySelector('#drvBack').onclick = () => { this.openId = null; this.render(); };
     if (internal) this.bindInternal(el, r, fut);
     const st = el.querySelector('#drvStart'); if (st) st.onclick = async () => {
