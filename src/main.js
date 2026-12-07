@@ -1,6 +1,8 @@
 import './styles/offline.css';
 import './styles/online.css';
 import './styles/login-brand.css';
+import './styles/help.css';
+import { installHelp } from './online/help.js';   // instructivos «▷ Ver cómo se hace» (los videos se descargan solo al abrirlos)
 import { createApi } from './online/api.js';
 import { renderLogin, renderSetPassword, renderNewPassword } from './online/auth-ui.js';
 import { UsersPanel } from './online/users-ui.js';
@@ -363,6 +365,7 @@ async function route() {
     if (location.hash !== '#/mis-rutas') history.replaceState(null, '', location.pathname + '#/mis-rutas');
     return;
   }
+  installHelp(me);   // Depósito, Administración, aprobación y Comercial (nunca Transportista ni la vista «Transportista»)
   if (hasPerm(me, 'routes.create')) {
     show('#operario');
     try { await loadLegacy(); } catch (e) { alert(e.message); }

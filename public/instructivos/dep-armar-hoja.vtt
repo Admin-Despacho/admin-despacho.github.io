@@ -1,0 +1,118 @@
+WEBVTT
+
+1
+00:00:00.450 --> 00:00:03.540
+En el paso 2, tocá el transportista del reparto.
+
+2
+00:00:03.540 --> 00:00:04.875
+En este ejemplo, Vasca.
+
+3
+00:00:06.775 --> 00:00:09.110
+El transportista elegido queda marcado.
+
+4
+00:00:09.110 --> 00:00:11.815
+Si el reparto lleva más de uno, podés marcar varios.
+
+5
+00:00:13.715 --> 00:00:18.825
+En el paso 3, escribí los números de pedido separados por espacio, coma o uno por línea.
+
+6
+00:00:18.825 --> 00:00:21.727
+No hace falta escribir el pedido de envío: se suma solo.
+
+7
+00:00:23.627 --> 00:00:25.149
+Tocá Buscar y agregar.
+
+8
+00:00:25.149 --> 00:00:27.564
+Cada pedido se transforma en una parada de la hoja.
+
+9
+00:00:29.464 --> 00:00:34.713
+Cada fila es una parada: fecha, pedido, factura, cliente, domicilio, monto y modo de pago.
+
+10
+00:00:34.713 --> 00:00:36.652
+El envío aparece junto a su pedido.
+
+11
+00:00:38.552 --> 00:00:42.960
+En la columna Cobrado, la mercadería y el envío se indican por separado. Sí quiere
+
+12
+00:00:42.960 --> 00:00:46.454
+decir que ya está cobrado; No, que el chofer lo tiene que cobrar.
+
+13
+00:00:48.407 --> 00:00:51.857
+Ejemplo de $20.000 de mercadería y $4.000 de envío.
+
+14
+00:00:51.857 --> 00:00:56.188
+Mercadería cobrada y envío pendiente: se cobran $4.000, solo el envío.
+
+15
+00:00:58.087 --> 00:01:02.128
+Mercadería cobrada y envío cobrado: la entrega sale con $0 a cobrar.
+
+16
+00:01:04.028 --> 00:01:08.602
+Mercadería a cobrar y envío cobrado: se cobran $20.000, solo la mercadería.
+
+17
+00:01:10.502 --> 00:01:14.415
+Mercadería a cobrar y envío pendiente: se cobran $24.000.
+
+18
+00:01:16.314 --> 00:01:19.983
+Para revisar una parada, tocá el estado de la fila, en la columna Estado.
+
+19
+00:01:21.883 --> 00:01:25.698
+Se abre el detalle: qué comprobantes se cobran, el saldo de la cuenta corriente y
+
+20
+00:01:25.698 --> 00:01:26.828
+qué pasa con la entrega.
+
+21
+00:01:28.775 --> 00:01:33.908
+Cuando la mercadería sale a cobrar, el importe nunca baja del piso exigible de la cuenta corriente.
+
+22
+00:01:33.908 --> 00:01:36.405
+Si algo no cierra, la fila queda en Revisar.
+
+23
+00:01:38.305 --> 00:01:43.308
+Arriba de la hoja ves el total a cobrar: $48.000, la suma de las cuatro entregas.
+
+24
+00:01:45.208 --> 00:01:47.716
+Cuando la hoja está lista, tocá Despachar e imprimir.
+
+25
+00:01:49.616 --> 00:01:51.487
+Se abre el resumen de la hoja.
+
+26
+00:01:51.487 --> 00:01:53.994
+Revisalo y tocá el botón de arriba para confirmar.
+
+27
+00:01:55.894 --> 00:02:00.961
+En el PDF de la hoja, cada entrega muestra lo que el chofer tiene que cobrar:
+
+28
+00:02:00.961 --> 00:02:06.226
+$4.000, $0, $20.000 y $24.000. Total, $48.000. Si la mercadería ya está cobrada,
+
+29
+00:02:06.226 --> 00:02:07.805
+dice MERCADERÍA COBRADA.
+

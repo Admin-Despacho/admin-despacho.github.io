@@ -1,0 +1,86 @@
+WEBVTT
+
+1
+00:00:00.450 --> 00:00:04.571
+A la derecha de Nueva solicitud, Recientes muestra tus últimas solicitudes con su
+
+2
+00:00:04.571 --> 00:00:07.725
+estado: pendiente, aprobada, aprobada con cambios o rechazada.
+
+3
+00:00:09.676 --> 00:00:11.684
+Tocá una solicitud para ver el detalle.
+
+4
+00:00:13.584 --> 00:00:17.497
+Si fue rechazada o aprobada con cambios, la observación de quien decidió aparece en
+
+5
+00:00:17.497 --> 00:00:19.005
+el detalle y en la trazabilidad.
+
+6
+00:00:20.953 --> 00:00:25.135
+Tocá Ver historial completo, o la pestaña Historial, para ver todas tus solicitudes
+
+7
+00:00:25.135 --> 00:00:25.790
+y filtrarlas.
+
+8
+00:00:27.740 --> 00:00:31.376
+Cada fila muestra el número, el cliente, el importe y el estado.
+
+9
+00:00:31.376 --> 00:00:33.930
+Tocá una para ver el detalle y las observaciones.
+
+10
+00:00:35.830 --> 00:00:39.466
+En Recientes, o en el Historial, buscá tu solicitud que sigue Pendiente de
+
+11
+00:00:39.466 --> 00:00:40.007
+aprobación.
+
+12
+00:00:41.956 --> 00:00:46.044
+Si el cliente necesita la respuesta ya, tocá Solicitar aprobación urgente.
+
+13
+00:00:46.044 --> 00:00:48.552
+Sirve igual para financiación propia y para e-cheq.
+
+14
+00:00:50.452 --> 00:00:53.855
+La ventana dice a quién le llega primero: tu aprobador asignado.
+
+15
+00:00:53.855 --> 00:00:56.085
+Si nadie la atiende a tiempo, se escala.
+
+16
+00:00:56.085 --> 00:01:01.995
+Si en cambio dice que faltan destinatarios de escalamiento, avisá a Administración: se configuran en Panel General.
+
+17
+00:01:03.895 --> 00:01:07.761
+Escribí el motivo, al menos diez letras, y tocá Confirmar y enviar alarma.
+
+18
+00:01:09.661 --> 00:01:13.458
+Abajo dice Alarma enviada, pendiente de atención, y a quién se avisó.
+
+19
+00:01:13.458 --> 00:01:16.384
+En el ejemplo, a Wilfredo Guzmán, el aprobador asignado.
+
+20
+00:01:18.284 --> 00:01:23.231
+La alarma no aprueba nada: la solicitud sigue Pendiente de aprobación hasta que el aprobador la resuelva.
+
+21
+00:01:23.231 --> 00:01:25.356
+Cuando decide, la alarma se cierra sola.
+

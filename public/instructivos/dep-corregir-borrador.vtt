@@ -1,0 +1,62 @@
+WEBVTT
+
+1
+00:00:00.450 --> 00:00:02.750
+En el menú, tocá Borradores de despacho.
+
+2
+00:00:02.750 --> 00:00:06.512
+Ves las hojas que todavía no se publicaron, con su transportista y sus pedidos.
+
+3
+00:00:08.412 --> 00:00:10.699
+Buscá la hoja en la lista y tocá Abrir borrador.
+
+4
+00:00:12.599 --> 00:00:15.884
+La hoja se abre en Despacho, con todas sus paradas tal como quedaron.
+
+5
+00:00:17.784 --> 00:00:20.537
+Tocá el campo que está mal y escribí el dato correcto.
+
+6
+00:00:20.537 --> 00:00:22.557
+En el ejemplo, el domicilio del cliente.
+
+7
+00:00:24.457 --> 00:00:28.395
+Si faltó un pedido, escribilo en el paso 3 y tocá Buscar y agregar.
+
+8
+00:00:28.395 --> 00:00:29.950
+Se suma como una parada más.
+
+9
+00:00:31.850 --> 00:00:35.751
+La parada nueva aparece en la tabla, con su cliente, su domicilio y su monto.
+
+10
+00:00:37.651 --> 00:00:41.669
+Si una fila dice Revisar, tocá el estado para ver el motivo y corregí lo que haga
+
+11
+00:00:41.669 --> 00:00:41.967
+falta.
+
+12
+00:00:43.916 --> 00:00:46.344
+El detalle muestra el cálculo de la parada.
+
+13
+00:00:46.344 --> 00:00:53.705
+El motivo del aviso está en la lista amarilla, arriba de la hoja: el estado del pedido no indica transportista y se asignó el elegido, que es el correcto.
+
+14
+00:00:55.605 --> 00:00:57.870
+Cada cambio se guarda solo en el borrador.
+
+15
+00:00:57.870 --> 00:01:00.645
+Podés cerrar y seguir más tarde desde Borradores de despacho.
+

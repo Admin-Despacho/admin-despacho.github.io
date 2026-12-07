@@ -1,0 +1,46 @@
+WEBVTT
+
+1
+00:00:00.450 --> 00:00:01.808
+Tocá Aceptación de e-cheq.
+
+2
+00:00:03.708 --> 00:00:06.123
+Buscá el cliente por CUIT y elegilo de la lista.
+
+3
+00:00:08.023 --> 00:00:10.219
+Escribí el pedido y el importe del e-cheq.
+
+4
+00:00:10.219 --> 00:00:12.181
+En el ejemplo, 600.000 pesos.
+
+5
+00:00:14.081 --> 00:00:15.882
+Elegí el vencimiento del e-cheq.
+
+6
+00:00:15.882 --> 00:00:19.262
+Puede ser hasta 90 días corridos, el día 90 incluido.
+
+7
+00:00:19.262 --> 00:00:21.096
+En el ejemplo, el 07/03/2027, justo el día 90.
+
+8
+00:00:22.996 --> 00:00:26.863
+Si el e-cheq lo emite otra persona o empresa, escribí su nombre y su CUIT.
+
+9
+00:00:26.863 --> 00:00:29.255
+Si lo emite el mismo cliente, dejalo vacío.
+
+10
+00:00:31.155 --> 00:00:32.351
+Tocá Enviar solicitud.
+
+11
+00:00:34.251 --> 00:00:37.490
+La solicitud aparece en Recientes como Pendiente de aprobación.
+
