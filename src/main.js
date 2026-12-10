@@ -47,11 +47,12 @@ async function loadLegacy() {
     com: { alerts: (orders, cuits) => api.comOrderAlerts(orders, cuits), alarm: (order, sheet, client, cuit, reason, op) => api.comAlarmRaise(order, sheet, client, cuit, reason, op) },   // Autorizaciones comerciales: «CONSULTAR APROBACIÓN» (solo lectura)
     shipping: { confirm: p => api.shippingConfirm(p), invalidate: p => api.shippingInvalidate(p) },
     orders: { reserve: (k, o) => api.reserveOrders(k, o), release: (k, o) => api.releaseOrders(k, o) },
-    noc: { reconcile: (imp, items, complete) => api.reconcileCreditNotes(imp, items, complete), reassociate: (app, k) => api.nocReassociate(app, k), detect: (k, items) => api.detectCreditNotes(k, items), apply: p => api.applyCreditNote(p), applyFinancing: p => api.consumeCreditNoteFinancing(p), release: (k, fp) => api.releaseCreditNote(k, fp), floors: p => api.nocSheetFloors(p) },
+    noc: { reconcile: (imp, items, complete) => api.reconcileCreditNotes(imp, items, complete), reassociate: (app, k) => api.nocReassociate(app, k), detect: (k, items) => api.detectCreditNotes(k, items), apply: p => api.applyCreditNote(p), applyFinancing: p => api.consumeCreditNoteFinancing(p), release: (k, fp) => api.releaseCreditNote(k, fp), floors: p => api.nocSheetFloors(p), review: k => api.nocReviewSheet(k) },
     financing: { keys: () => api.financingPlanKeys(), sync: (imp, plans) => api.syncFinancingPlans(imp, plans), forClients: keys => api.financingPlansFor(keys) },
     locations: { internal: () => api.listInternalLocations() },
     drafts: { touch: (k, n, c, cnt, o, content) => api.touchDraft(k, n, c, cnt, o, content), content: k => api.draftContent(k), remove: k => api.deleteDraft(k), list: () => api.listDrafts() },
-    routes: { routing: () => api.routingRules(), rules: () => api.financialRules(), template: id => api.currentTemplate(id), pdf: { settings: () => api.dispatchSettings(), save: (id, v, n, b) => api.saveRoutePdf(id, v, n, b), error: (id, v, m) => api.routePdfError(id, v, m), snapshot: id => api.routePdfSnapshot(id), download: (id, v) => api.downloadRoutePdf(id, v) },
+    routes: { routing: () => api.routingRules(), rules: () => api.financialRules(), template: id => api.currentTemplate(id), pdf: { settings: () => api.dispatchSettings(), save: (id, v, n, b) => api.saveRoutePdf(id, v, n, b), error: (id, v, m) => api.routePdfError(id, v, m), snapshot: id => api.routePdfSnapshot(id), download: (id, v) => api.downloadRoutePdf(id, v) }, refreshModels: (id, m) => api.routeRefreshModels(id, m),   // 10/12/2026: PDF / Excel / pantalla de la versión GUARDADA
+   
       vehicles: () => api.listVehicles(), carriers: () => api.listCarriers(), responsables: id => api.responsables(id), dispatchExternal: p => api.dispatchExternalRoute(p), publish: async p => { try {
         if (['CT-ESTE', 'CT-ALR'].includes(p.carrier_id)) {
           p.customer_receipt_version = 1;
@@ -292,9 +293,11 @@ async function route() {
         : 'Contraseña actualizada. Ingresá con la nueva.');
     }); return;
   }
+  bootStage('recuperación de sesión');
   const session = await api.getSession();
   if (!session) { showLogin(); return; }
   let me;
+  bootStage('perfil y permisos');
   try { me = await api.me(); }
   catch (e) {   // permisos no confirmados por el servidor: NO se abre ningún panel ni se habilita ninguna acción
     if (e && e.code === 'PERMISSIONS_UNAVAILABLE') { showPermError(e.message); return; }
@@ -313,7 +316,9 @@ async function route() {
     show('#auth'); renderSetPassword(api, () => { location.hash = ''; route(); }, logout); return;
   }
   if (me.status !== 'ACTIVO') { await api.signOut(); showLogin('Tu usuario no está activo. Consultá con Administración.'); return; }
+  bootStage('PIN');
   await ensurePinGate(api, me, { onForceLogin: () => { history.replaceState(null, '', location.pathname); location.reload(); } });
+  bootStage('primera pantalla');
   if (stopPinWatcher) stopPinWatcher();
   stopPinWatcher = startPinLockWatcher(api, me, { onForceLogin: () => { history.replaceState(null, '', location.pathname); location.reload(); } });
   initPushNotifications(api, me).catch(() => null);
@@ -413,7 +418,8 @@ async function route() {
   await openRoute();
 }
 function showLogin(note) {
-  show('#auth'); renderLogin(api, route);
+  window.OKD_TRAS_LOGIN = false;   // el login vuelve a ser una espera del usuario
+  show('#auth'); renderLogin(api, () => arrancar(true));   // 10/12/2026: después de INGRESAR el inicio sigue vigilado
   let lo = null; try { lo = JSON.parse(sessionStorage.getItem('okd_logout_notice') || 'null'); sessionStorage.removeItem('okd_logout_notice'); } catch (e) { }
   const loMsg = lo ? ['Se cerró la sesión en este dispositivo.', lo.auth !== 'OK' ? 'El servidor no confirmó el cierre (' + (lo.auth === 'SIN_RESPUESTA' ? 'sin respuesta' : 'error') + '): si el equipo es compartido, avisá a Administración.' : '',
     lo.push && lo.push.dispositivo === 'NO_CONFIRMADA' ? 'No se pudo confirmar la baja de notificaciones de la cuenta anterior; se reintenta automáticamente.' : ''].filter(Boolean).join(' ') : '';
@@ -453,10 +459,19 @@ const isChunkFail = e => /dynamically imported module|Importing a module script 
 // Solo OK y LOGIN marcan OKD_BOOTED: un route() que FALLA nunca se toma como arranque exitoso.
 const bootState = st => { window.OKD_BOOT = st; if (st === 'OK' || st === 'LOGIN') { window.OKD_BOOTED = true; try { sessionStorage.removeItem('okd_boot_retry_at'); } catch (e) { } } };
 window.addEventListener('unhandledrejection', ev => { if (isChunkFail(ev.reason) && window.OKD_RECOVER) { bootState('ERROR_RECUPERABLE'); window.OKD_RECOVER('módulo de otra versión'); } });
-route().then(() => { bootState(document.getElementById('loginEmail') && document.getElementById('loginEmail').offsetParent ? 'LOGIN' : 'OK'); hideSplash(); })
-  .catch(e => { console.error(e);
-    if (isChunkFail(e) && window.OKD_RECOVER) { bootState('ERROR_RECUPERABLE'); window.OKD_RECOVER('módulo de otra versión'); return; }
-    bootState('ERROR'); if (window.OKD_BOOT_PANEL) window.OKD_BOOT_PANEL('el inicio falló: ' + ((e && e.message) || e)); else hideSplash(); });
+// 10/12/2026 · etapa en curso del inicio (evidencia: el aviso de los 20 s dice DÓNDE se demora) y tiempos por etapa en window.OKD_BOOT_TIMES
+function bootStage(st) { const now = Math.round(performance.now()); window.OKD_BOOT_STAGE = st; (window.OKD_BOOT_TIMES = window.OKD_BOOT_TIMES || []).push([st, now]); }
+// Inicio vigilado: al abrir la app y también después de INGRESAR (antes, con el login a la vista el inicio ya contaba como terminado y la carga
+// del perfil quedaba sin aviso ni recuperación). Un error nunca deja la pantalla en blanco: muestra el motivo con REINTENTAR / ACTUALIZAR.
+function arrancar(trasLogin) {
+  if (trasLogin) { window.OKD_TRAS_LOGIN = true; window.OKD_BOOTED = false; window.OKD_BOOT = 'CARGANDO'; if (window.OKD_BOOT_WATCH) window.OKD_BOOT_WATCH(); }
+  return route().then(() => { bootState(document.getElementById('loginEmail') && document.getElementById('loginEmail').offsetParent ? 'LOGIN' : 'OK'); bootStage('listo'); hideSplash(); })
+    .catch(e => { console.error(e);
+      if (isChunkFail(e) && window.OKD_RECOVER) { bootState('ERROR_RECUPERABLE'); window.OKD_RECOVER('módulo de otra versión'); return; }
+      bootState('ERROR'); if (window.OKD_BOOT_PANEL) window.OKD_BOOT_PANEL('el inicio falló en «' + (window.OKD_BOOT_STAGE || 'inicio') + '»: ' + ((e && e.message) || e)); else hideSplash(); });
+}
+bootStage('programa descargado');
+arrancar(false);
 // PWA: solo en el build publicado.
 // Si entra un service worker nuevo, recargamos UNA vez para no mezclar chunks de dos versiones.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

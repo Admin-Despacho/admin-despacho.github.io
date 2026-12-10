@@ -405,6 +405,11 @@ export const DemoAdmin = {
     this._net(); this._refresh(); const me = await this.me(); this._need(me, 'routes.create');
     if (p.accept !== true) throw err('NOC_NOT_ACCEPTED: la NOC se aplica solo con aceptación explícita', 'NOC_NOT_ACCEPTED', 400);
     const dest = p.destination || 'PEDIDO_ACTUAL'; if (dest === 'PEDIDO_ACTUAL') this._draft(p.sheet_key, me, true);
+    // = apply_credit_note (08): la regla «cuenta corriente supera la factura» decide ANTES de reservar ($0 reservado, $0 consumido)
+    if (dest === 'PEDIDO_ACTUAL' && p.sheet_key && Array.isArray(p.order_numbers)) { const d = this._reglaCCPedidos(p.order_numbers, p.sheet_key);
+      if (d.bloquea) { if (p.op_id) this._nocRelease(a => a.op_id === p.op_id && a.sheet_key === p.sheet_key, 'regla CC > factura: se cobra el saldo pendiente exacto', me); this._save();
+        const cc = Number(d.regs[0].cc).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return { ok: false, code: 'NOC_REGLA_CC', applied: 0, reglas: d.regs, message: 'NO SE APLICA · la cuenta corriente ($ ' + cc + ') supera el importe original de la factura: se cobra su saldo pendiente exacto y la NOC queda disponible' }; } }
     const A = this.db.nocApps = this.db.nocApps || [];
     const again = A.find(a => a.op_id && a.op_id === p.op_id);
     if (again) { const n0 = this.db.nocs[again.fingerprint]; return { ok: true, fingerprint: again.fingerprint, applied: again.amount, remaining: n0.remaining_amount, status: n0.status, repeated: true }; }
@@ -556,6 +561,29 @@ export const DemoAdmin = {
         cancel_reason: a.cancel_reason || null, cancelled_at: a.cancelled_at || null, _rank: rank[a.reconciliation_status] == null ? 3 : rank[a.reconciliation_status] };
     }).sort((x, y) => x._rank - y._rank);
   },
+  // = _noc_regla_cc (08): en la demo los datos verificados de Cianbox (saldo de la cuenta corriente e importe ORIGINAL de cada factura del
+  // pedido) los provee db.qaReglaCC = { "<pedido>": { cc, facturas: [{ comp, original }] } }, como db.qaFloors para los pisos.
+  // La decisión real se prueba contra la base idéntica a producción (QA/regla_cc/prueba_servidor.mjs). Sin datos: regla vigente.
+  _reglaCC(o, sheetKey) {
+    // eslint-disable-next-line no-undef
+    const RS = typeof RouteStore !== 'undefined' ? RouteStore : null, rows = RS && RS.sheetId === sheetKey ? RS.rows : [];
+    if (!rows.some(r => String(r.mainOrder) === String(o)) && rows.some(r => String(r.shipOrder) === String(o))) return { aplica: false, envio: true };   // el envío no se compara
+    const x = (this.db.qaReglaCC || {})[String(o)];
+    if (!x || x.cc == null || !(x.facturas || []).length) return { aplica: false, motivo: 'sin datos verificados: se conserva la regla vigente' };
+    const facs = x.facturas.map(f => ({ comp: f.comp, original: f.original, nueva: f.original != null && Math.round(x.cc * 100) > Math.round(f.original * 100) }));   // centavos, sin tolerancia
+    return { aplica: facs.every(f => f.nueva), cc: x.cc, facturas: facs };
+  },
+  _reglaCCPedidos(orders, sheetKey) { let tot = 0, bloq = 0; const regs = [];
+    for (const o of orders || []) { const r = this._reglaCC(o, sheetKey); if (r.envio) continue; tot++; regs.push(Object.assign({ pedido: o }, r)); if (r.aplica) bloq++; }
+    return { bloquea: tot > 0 && bloq === tot, regs }; },
+  _reglaCCLiberar(sheetKey, me) { const out = [];
+    (this.db.nocApps || []).filter(a => a.sheet_key === sheetKey && a.status === 'RESERVED' && a.destination === 'PEDIDO_ACTUAL').forEach(a => { const d = this._reglaCCPedidos(a.order_numbers, sheetKey);
+      if (!d.bloquea) return;
+      this._nocRelease(x => x.id === a.id, 'regla CC > factura: se cobra el saldo pendiente exacto', me);
+      out.push({ fingerprint: a.fingerprint, comp: (this.db.nocs[a.fingerprint] || {}).comp, amount: a.amount, orders: a.order_numbers, reglas: d.regs }); });
+    return out; },
+  // = noc_review_sheet (08): al abrir/recalcular el borrador libera SOLO las reservas de esa hoja que la regla ya no admite
+  async nocReviewSheet(sheetKey) { this._net(); this._refresh(); const me = await this.me(); this._need(me, 'routes.create'); this._draft(sheetKey, me, false); const lib = this._reglaCCLiberar(sheetKey, me); this._save(); return { liberadas: lib }; },
   async nocSheetFloors(p) { return this._floorsSync(p); },
   _floorsSync(p, dentroDeLaPublicacion) {   // = noc_sheet_floors: en la demo los pisos los provee db.qaFloors (el cálculo real se prueba contra la base)
     if (!dentroDeLaPublicacion) this._refresh();   // dentro de publishRoute NO se relee la base (= misma transacción del servidor)
@@ -570,7 +598,8 @@ export const DemoAdmin = {
       return { i, floor_main: fm, floor_ship: fs, fuentes: [], desconocidos: [] }; });
   },
   // = noc_check_publication: dentro de la publicación, nunca por debajo de un piso calculable
-  _qaCheckFloors(p) { const F = this.db.qaFloors || {}; for (const st of (p.stops || [])) { let fm = 0, fs = 0; { const x = this._floorsSync({ sheet_key: p.sheet_key, stops: [st] }, true)[0]; fm = x.floor_main; fs = x.floor_ship; }
+  _qaCheckFloors(p, me) { this._reglaCCLiberar(p.sheet_key, me || { id: null });   // = noc_check_publication (08): misma regla dentro de la publicación
+    const F = this.db.qaFloors || {}; for (const st of (p.stops || [])) { let fm = 0, fs = 0; { const x = this._floorsSync({ sheet_key: p.sheet_key, stops: [st] }, true)[0]; fm = x.floor_main; fs = x.floor_ship; }
       if (Math.round((st.merchandise_amount || 0) * 100) < Math.round(fm * 100) || Math.round((st.shipping_fee || 0) * 100) < Math.round(fs * 100)) { const e = new Error('NOC_PISO: pedido ' + (st.order_numbers || []).join(', ') + ' por debajo del saldo exigible'); e.code = 'NOC_PISO'; throw e; } } },
   async releaseCreditNote(sheetKey, fp) { this._refresh(); const me = await this.me(); this._need(me, 'routes.create'); this._draft(sheetKey, me, false); const k = this._nocRelease(a => a.sheet_key === sheetKey && a.fingerprint === fp, 'deshacer', me); this._save(); return k; },
   // ===== Financiación propia: plan del cliente persistido (mismas reglas que las funciones SQL de RC2.1b) =====

@@ -116,8 +116,8 @@ async def main():
             res(f'CB-04 AL CENTAVO: Constructor = parada guardada = Ver hoja = modelo del PDF · total {ars(TOTAL)}', all(iguales.values()), {'iguales': iguales, 'ver': demo.get('ver'), 'pdf': pdfm, 'total': demo.get('total')})
             fil = {f[0]: f for f in demo.get('filas', [])}
             textos_ok = all(fil.get(o, ['', '', ''])[2].startswith('MERCADERÍA COBRADA') for o in MARCA) and 'MERCADERÍA COBRADA' not in fil.get('27654', ['', '', 'MERCADERÍA COBRADA'])[2] \
-                and fil.get('27810', ['', '', ''])[2].endswith('— ENVÍO: $ 3.500,00 | TOTAL: $ 3.500,00') and fil.get('27812', ['', '', ''])[2] == 'MERCADERÍA COBRADA | ENVÍO: COBRADO | TOTAL: $ 0,00' \
-                and fil.get('27787', ['', '', ''])[2] == 'MERCADERÍA COBRADA | TOTAL: $ 0,00' and all(fil.get(o, ['', ''])[1] == ars(EXP[o][0] + EXP[o][1]) for o in ORD)
+                and fil.get('27810', ['', '', ''])[2].endswith('— ENVÍO: $ 3.500,00 | TOTAL: $ 3.500,00') and fil.get('27812', ['', '', ''])[2] == 'MERCADERÍA COBRADA · $ 0,00 | ENVÍO: COBRADO | TOTAL: $ 0,00' \
+                and fil.get('27787', ['', '', ''])[2] == 'MERCADERÍA COBRADA · $ 0,00 | TOTAL: $ 0,00' and all(fil.get(o, ['', ''])[1] == ars(EXP[o][0] + EXP[o][1]) for o in ORD)
             res('CB-05 MONTO y MODO DE PAGO de cada fila: «MERCADERÍA COBRADA» y solo lo que queda por cobrar (el texto manual «SIMPLY $ 228.460,00» del borrador antiguo no vuelve)', textos_ok, demo.get('filas'))
             b64 = await pg.evaluate(f'''()=>{{const db=window.OKD_ONLINE.api.db; const r=(db.routes2||[]).find(x=>x.sheet_key==="{sid}"); if(!r) return null; const k=Object.keys(db.pdfStore||{{}}).find(p=>p.startsWith(r.id+'/')); return k?db.pdfStore[k]:null}}''')
             falt, sobran, t1 = revisar_pdf(pdf_texto(b64))

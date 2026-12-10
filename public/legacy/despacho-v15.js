@@ -616,12 +616,8 @@ const CalculationEngine = {
         if (r.fin.duplicates) note(r.fin.duplicates + ' fila(s) duplicadas exactas de ' + Normalizer.shortComp(r.comp) + ' no se sumaron.');
         c.finGroup = r.fin;
       }
-      if (r.s == null) {
-        if (isCT) { missing = true; flag('error', 'SALDO NO INFORMADO — REVISAR', label + ' ' + r.comp + ': Saldo Comp. vacío. En Cristian Torres no se reemplaza por el importe de la factura: completá el monto a mano.'); return null; }
-        if (r.m == null) { missing = true; flag('error', 'SALDO NO INFORMADO — REVISAR', label + ' ' + r.comp + ': Saldo Comp. vacío y sin importe original.'); return null; }
-        flag('soft', 'SALDO NO INFORMADO', 'SALDO NO INFORMADO — SE TOMA IMPORTE DE FACTURA: ' + ars(r.m) + ' (' + Normalizer.shortComp(r.comp) + ').');
-        c.provisional = true;
-        return r2(Math.max(0, r.m));
+      if (r.s == null) {   // 10/12/2026: el importe a cobrar sale SOLO del saldo de la factura; sin saldo se avisa y Despacho lo carga en Revisar
+        missing = true; flag('error', 'SALDO NO INFORMADO — REVISAR', label + ' ' + Normalizer.shortComp(r.comp) + ': la factura figura en el informe Saldo comprobante SIN saldo. Cargá el importe a cobrar en Revisar (no se toma ningún otro importe).'); return null;
       }
       if (r.s < 0) note(label + ' con saldo negativo (' + ars(r.s) + '); se toma $0.', 'warn');
       else if (r.s === 0) note(label + ' sin saldo pendiente (Saldo Comp. = $0).');
@@ -635,7 +631,7 @@ const CalculationEngine = {
       else flag('error', nf ? 'SIN COMPROBANTE / NO FACTURADO' : 'SIN COMPROBANTE / NO ENCONTRADO', row.mainOrder ? 'El pedido ' + row.mainOrder + ' no trae Factura/NDP y no se encontraron comprobantes posibles. Monto pendiente.' : 'Falta el comprobante principal.');
     } else {
       mainR = FinancialIndex.findComp(row.mainDoc, row.cliente);
-      if (!mainR) { missing = true; flag('error', 'SALDO NO ENCONTRADO', 'El comprobante ' + Normalizer.shortComp(row.mainDoc) + ' no figura en Saldo Comprobante.'); }
+      if (!mainR) { missing = true; flag('error', 'SALDO NO ENCONTRADO', 'La factura ' + Normalizer.shortComp(row.mainDoc) + ' no se encuentra en el informe Saldo comprobante. Cargá el importe a cobrar en Revisar (nunca se toma del informe de Pedidos).'); }
     }
     if (row.hasShip) {
       if (!row.shipDoc) { missing = true; flag('error', 'SIN COMPROBANTE / NO FACTURADO', 'El pedido de envío no tiene NDP.'); }
@@ -680,7 +676,8 @@ const CalculationEngine = {
       return c;
     }
     if (ref.cuit && ccRec.cuit && ref.cuit !== ccRec.cuit) {
-      flag('error', 'REVISAR', 'El CUIT del comprobante (' + ref.cuit + ') no coincide con el de la cuenta corriente (' + ccRec.cuit + ').');
+      // 10/12/2026: más de un cliente posible / otro CUIT = cuenta corriente no identificada (se resuelve con «Guardar importe», como si faltara)
+      flag('error', 'CUENTA CORRIENTE NO IDENTIFICADA', 'El CUIT del comprobante (' + ref.cuit + ') no coincide con el de la cuenta corriente (' + ccRec.cuit + '): no se puede controlar el tope de cobro.');
       return c;
     }
     if (FinancialIndex.scVersion < 2) note('Saldo Comprobante se cargó con una versión anterior: volvé a cargarlo para detectar "Saldo Anterior".', 'warn');
@@ -900,6 +897,7 @@ function lockFinancialConfig() {
 // Acceso del shell online a funciones del panel (abrir/quitar borradores, PDF desde snapshot)
 window.OKD_LEGACY = {
   openDraft: (k, n, c) => SheetTabs.openDraft(k, n, c), dropLocal: k => SheetTabs.dropLocal(k),
+  modeloPdfGuardado: snap => ExportModel.fromPublished(snap),
   pdfBytes: model => PdfExporter.bytesFromModel(model), xlsxBytes: model => ExcelExporter.bytesFromModel(model)
 };
 // Reglas Estado/Zona → Transportista vigentes del servidor. Recalcula solo asignaciones AUTOMÁTICAS: una reasignación manual del Operario no se toca.
@@ -1152,6 +1150,7 @@ const SheetTabs = {
     CalculationEngine.computeAll(RouteStore.rows);
     $('#sheetDate').value = isoToDMY(RouteStore.sheetDate); $('#optCash').checked = RouteStore.showCash; $('#optCheques').checked = RouteStore.showCheques; $('#optTransfers').checked = RouteStore.showTransfers;
     $('#log').innerHTML = ''; UI.renderCarriers(); UI.renderTable(); this.render(); Publisher.render();   // el selector refleja la hoja mostrada
+    Publisher.nocRevisarAlAbrir(id);   // 07/12/2026: regla «cuenta corriente supera la factura» desde que se abre
   },
   async switchTo(id) { if (id === RouteStore.sheetId) return; await RouteStore.flush(); await this.show(id); },
   async create() {
@@ -1493,6 +1492,8 @@ const Publisher = {
     const pb = m.querySelector('#pubBlock'); if (pb) { pb.textContent = block; pb.hidden = !block; }
     m.dataset.baseBlocked = (block || ready.level === 'REVISAR') ? '1' : '0';
     const go = m.querySelector('#pubGo'); if (go) go.disabled = m.dataset.baseBlocked === '1';
+    // 10/12/2026: un cartel rojo de un intento ANTERIOR no queda tapando una hoja que ya se puede publicar
+    const pe = m.querySelector('#pubErr'); if (pe && m.dataset.baseBlocked === '0' && !m._accion) { pe.hidden = true; pe.textContent = ''; }
     this.nocGate(m); this.bindPending(m);
   },
   // Panel de pendientes (DESPLEGADO al abrir): motivo de cada pedido y cómo resolverlo ahí mismo
@@ -1552,14 +1553,62 @@ const Publisher = {
   },
   // UN CLIC · pisos del SERVIDOR para TODA la hoja (una llamada) y corrección de las filas: la nota que causa el faltante queda SIN aplicar
   // (se libera su reserva) y la parte que siga corta se sube a su piso. Hoja, PDF y Excel salen de estas mismas filas.
+  // 07/12/2026 · REGLA «CUENTA CORRIENTE SUPERA LA FACTURA» (servidor, noc_review_sheet): libera SOLO las reservas de esta hoja que la regla ya no
+  // admite (borrador antiguo, saldo nuevo) y las quita de las filas: la nota descartada no vuelve a «Modo de pago». Sin preguntas ni pasos nuevos:
+  // queda un aviso (ventana de publicación / mensaje) y el registro de la hoja. Sin servidor o sin respuesta: no cambia nada (la publicación vuelve a validar).
+  async nocRevisar(motivo) {
+    const nb = window.OKD_BRIDGE && window.OKD_BRIDGE.noc; if (!nb || !nb.review || !RouteStore.sheetId || RouteStore.published) return [];
+    if (!RouteStore.rows.some(r => (r.nocList || []).length)) return [];
+    let out; try { out = await nb.review(RouteStore.sheetId); } catch (e) { return []; }
+    const lib = (out && out.liberadas) || [], avisos = [], ars = v => '$' + Number(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    for (const x of lib) for (const r of RouteStore.rows) {
+      const i = (r.nocList || []).findIndex(n => n.fingerprint === x.fingerprint); if (i < 0) continue;
+      const n = r.nocList.splice(i, 1)[0];
+      r.nocApplied = Math.max(0, Math.round(((r.nocApplied || 0) - (Number(n.applied) || Number(x.amount) || 0)) * 100) / 100);
+      (r.nocDescartadas = r.nocDescartadas || []).push({ comp: x.comp || n.comp, importe: Number(x.amount) || 0, motivo: 'cuenta corriente supera la factura', at: new Date().toISOString() });
+      avisos.push('Pedido ' + r.mainOrder + ': ' + (x.comp || n.comp) + ' sin aplicar (la cuenta corriente supera la factura: se cobra el saldo pendiente exacto)');
+      RouteStore.log({ tipo: 'NOC sin aplicar: la cuenta corriente supera la factura', pedido: r.mainOrder, nota: x.comp || n.comp, importe: ars(x.amount || 0), momento: motivo || '' });
+    }
+    if (avisos.length) { RouteStore.rows.forEach(r => { if (!r.montoManual) Money.apply(r); }); try { await RouteStore.flush(); } catch (e) { } if (typeof UI !== 'undefined' && UI.renderTable) UI.renderTable(); }
+    return avisos;
+  },
+  async nocRevisarAlAbrir(id) {   // al abrir un borrador (propio, antiguo o de otro operador): importe correcto desde el principio
+    const a = await this.nocRevisar('abrir borrador'); if (a.length && RouteStore.sheetId === id) toast(a.join(' · '), 7000);
+  },
   async ajustarPisos(rows, carrier, responsable, previa) {   // previa: al ABRIR la vista previa (no libera notas: eso queda para la publicación)
-    const nb = window.OKD_BRIDGE && window.OKD_BRIDGE.noc; if (!nb || !nb.floors) return [];   // mismo puente de notas que usa el resto del Constructor
+    const descartes = previa ? [] : await this.nocRevisar('publicación');   // 07/12/2026: misma decisión del servidor, en el MISMO clic
+    const nb = window.OKD_BRIDGE && window.OKD_BRIDGE.noc; if (!nb || !nb.floors) return descartes;   // mismo puente de notas que usa el resto del Constructor
     try { await RouteStore.flush(); } catch (e) { }   // 03/12/2026: el servidor lee las marcas «cobrado» del borrador guardado: primero se guarda lo que ve el operario
-    let fl; try { fl = await nb.floors({ sheet_key: RouteStore.sheetId, stops: (await this.payload(carrier, responsable)).stops }); } catch (e) { return []; }   // sin respuesta: controla la publicación
-    const avisos = [], ars = v => '$' + Number(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    let fl; try { const pl0 = await this.payload(carrier, responsable); fl = await nb.floors({ sheet_key: RouteStore.sheetId, okd_cliente: pl0.okd_cliente, stops: pl0.stops }); } catch (e) { return descartes; }   // sin respuesta: controla la publicación
+    const avisos = [...descartes], ars = v => '$' + Number(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     for (const f of (Array.isArray(fl) ? fl : [])) {
       const r = rows[f.i]; if (!r) continue;
-      if (previa && (r.nocApplied > 0 || r.cobradoMain !== 'Sí')) continue;   // vista previa: solo las filas con «Mercadería cobrada» (el resto, como siempre, al publicar)
+      // 09/12/2026 · TOPE DE CUENTA CORRIENTE (servidor): techo_main / techo_ship = lo máximo que debe el cliente, ya repartido (envío primero,
+      // después mercadería; una vez por cliente y por hoja). Se aplica solo, también en la vista previa: el operario no calcula ni confirma nada.
+      if (f.techo_main != null && !(previa && r.nocApplied > 0)) {
+        const tm = Math.round(Number(f.techo_main) * 100) / 100, ts = Math.round(Number(f.techo_ship || 0) * 100) / 100, q0 = Money.parts(r);
+        if (Number(q0.main || 0) > tm + 0.004 || Number(q0.ship || 0) > ts + 0.004) {
+          if (r.nocApplied > 0) {   // la cuenta corriente ya descuenta las notas del cliente: no se aplican dos veces
+            for (const x of (r.nocList || [])) {
+              try { await nb.release(RouteStore.sheetId, x.fingerprint); }
+              catch { r.nocLiberarAlPublicar = [...new Set([...(r.nocLiberarAlPublicar || []), x.fingerprint])]; }
+            }
+            RouteStore.log({ tipo: 'NOC sin aplicar: la cuenta corriente ya descuenta los créditos del cliente', pedido: r.mainOrder, notas: (r.nocList || []).map(x => x.comp || x.fingerprint).join(', ') });
+            r.nocDescartadas = [...(r.nocDescartadas || []), ...(r.nocList || [])]; r.nocList = []; r.nocApplied = 0;
+          }
+          const q1 = Money.parts(r);
+          if (Number(q1.main || 0) > tm + 0.004) { r.montoManual = true; r.montoMercaderiaManual = tm; r.saldoRevisado = { amount: tm, by: 'tope cuenta corriente (servidor)', at: new Date().toISOString() }; }
+          if (Number(q1.ship || 0) > ts + 0.004) { r.shipCostManual = true; r.shipCost = ts; }
+          const t = Money.net(r).total; r.monto = t;
+          avisos.push('Pedido ' + r.mainOrder + ': ajustado a lo que debe el cliente en su cuenta corriente (' + ars(Number((f.cc || {}).saldo)) + ') · mercadería ' + ars(Money.parts(r).main || 0) + (r.hasShip ? ' + envío ' + ars(Money.parts(r).ship || 0) : '') + ' = ' + ars(t));
+          RouteStore.log({ tipo: 'importe ajustado al tope de la cuenta corriente', pedido: r.mainOrder, final: t, techo_mercaderia: tm, techo_envio: ts, fuentes: (f.fuentes || []).join(' · ') });
+        }
+      }
+      for (const v of (f.revisar || [])) {   // 09/12/2026 · reglas definitivas de Administración: avisos informativos del tope (nunca bloquean)
+        const t = 'REVISAR · Pedido ' + r.mainOrder + ': ' + v.detalle;   // informativo: la hoja se publica igual
+        if (!avisos.includes(t)) { avisos.push(t); RouteStore.log({ tipo: 'tope de cuenta corriente sin aplicar: ' + v.codigo, pedido: r.mainOrder, detalle: v.detalle }); }
+      }
+      if (previa && r.nocApplied > 0) continue;   // vista previa: todo menos las filas con notas aplicadas (esas se resuelven en la publicación; 09/12/2026: antes solo «Mercadería cobrada»)
       const fm = Number(f.floor_main) || 0, fs = Number(f.floor_ship) || 0, n0 = Money.net(r);
       const sinPiso = (f.desconocidos || []).length > 0;   // piso no verificable: no se puede afirmar que la nota lo respeta → se descarta
       if ((sinPiso || Number(n0.main || 0) < fm - 0.004 || Number(n0.ship || 0) < fs - 0.004) && r.nocApplied > 0) {
@@ -1574,7 +1623,7 @@ const Publisher = {
       // El saldo confirmado del pedido también corrige un importe automático desactualizado por exceso.
       const origen = (f.fuentes || []).find(v => v.startsWith(String(r.mainOrder) + ': '));
       const exacto = !sinPiso && origen && /: (saldo |cancelada |FINANCIACION_PROPIA_|financiación propia:)/.test(origen);
-      const exceso = exacto && !r.nocApplied && p.main > fm + 0.004;
+      const exceso = !previa && exacto && !r.nocApplied && p.main > fm + 0.004;   // 09/12/2026: como siempre, al publicar (después de las decisiones de notas)
       if (exacto && fm === 0 && r.cobradoMainOrig === 'Sí' && r.cobradoMain !== 'Sí') {
         r.cobradoMain = 'Sí'; cambio = true;
       }
@@ -1588,7 +1637,7 @@ const Publisher = {
     return avisos;
   },
   async payload(carrier, responsable) {
-    return { sheet_key: RouteStore.sheetId, carrier_id: carrier.id, responsable_id: responsable,
+    return { sheet_key: RouteStore.sheetId, carrier_id: carrier.id, responsable_id: responsable, okd_cliente: 'tope-cc-v4',   // 09/12/2026: el servidor aplica el tope solo a esta versión (o en modo estricto)
       stops: this.rows().map(r => { const p = Money.parts(r), prov = r.calc && r.calc.shipProv;
         const cc = FinancialIndex.findCC ? FinancialIndex.findCC(r.calc && r.calc.cuit, r.cliente) : null, cristian = ['CT-ESTE', 'CT-ALR'].includes(carrier.id);
         return { client_name: r.cliente, client_key: r.stopType === 'TAREA' ? ('TASK-' + r.id) : (r.stopType === 'UBICACION_INTERNA' ? r.internalLocationKey : ((r.calc && r.calc.cuit) || Normalizer.name(r.cliente))), zone: this.zone(r, carrier), order_numbers: RouteStore.stopOrders(r),
@@ -1622,8 +1671,10 @@ const Publisher = {
     await FinancingPlans.forClients(rows.filter(r => (!r.stopType || r.stopType === 'PEDIDO')).map(rowKey)); // espera la sincronización de financiación pendiente
     // 03/12/2026 · UN IMPORTE FINAL POR PARADA antes del clic: el saldo exigible del servidor (p. ej. la factura ordinaria de un pedido con
     // financiación propia y «Mercadería cobrada») se aplica YA en la vista previa y en la tabla; el aviso queda en la ventana.
-    let previaPisos = []; if (rows.some(r => r.cobradoMain === 'Sí')) try { previaPisos = await this.ajustarPisos(rows, carrier, null, true); if (previaPisos.length && typeof UI !== 'undefined' && UI.renderTable) UI.renderTable(); } catch (e) { previaPisos = []; }
+    let previaPisos = []; try {   // 09/12/2026: siempre (también aplica el tope de cuenta corriente antes del clic)
+     previaPisos = await this.ajustarPisos(rows, carrier, null, true); if (previaPisos.length && typeof UI !== 'undefined' && UI.renderTable) UI.renderTable(); } catch (e) { previaPisos = []; }
     const ready = this.readiness(rows, carrier, resp, bad, vehicles, external);
+    const descartadas = await this.nocRevisar('vista previa');   // 07/12/2026: reservas que la regla ya no admite (borrador antiguo / saldo nuevo)
     const nocInfo = await this.nocDetect(rows); // estado REAL de cada NOC en el servidor (nunca solo el Excel)
     const blockMsg = this.blockFor({ carrier, names, external, resp }, bad);
     const title = external ? 'DESPACHAR E IMPRIMIR' : 'PUBLICAR HOJA';
@@ -1635,6 +1686,7 @@ const Publisher = {
       '<p class="shiperr" id="pubBlock"' + (blockMsg ? '' : ' hidden') + '>' + esc(blockMsg) + '</p>' +
       this.readyHtml(ready, bad) +
       (previaPisos.length ? '<p class="rp-note" id="pubPisos">' + previaPisos.map(esc).join('<br>') + '</p>' : '') +
+      (descartadas.length ? '<p class="rp-note" id="pubNocRegla"><b>REVISAR · notas de crédito sin aplicar</b> (no hace falta hacer nada: la hoja se publica igual)<br>' + descartadas.map(esc).join('<br>') + '</p>' : '') +
       '<div class="bulwrap"><table class="bultab"><thead><tr><th>PARADA</th><th>BULTOS</th></tr></thead><tbody>' + rows.map((r, i) => '<tr><td>' + esc(r.cliente) + ' <small>' + esc(r.mainOrder || '') + '</small></td><td><input class="ed" data-bul="' + i + '" inputmode="numeric" placeholder="opcional" value="' + (Number.isInteger(parseInt(r.bultos, 10)) && parseInt(r.bultos, 10) >= 0 ? parseInt(r.bultos, 10) : '') + '"></td></tr>').join('') +
       '</tbody></table><p class="sheetsum" id="pubSum">' + sheetSummary(rows) + '</p></div>' +
       this.finHtml(rows) + this.nocHtml(rows, nocInfo) +
@@ -1673,6 +1725,7 @@ const Publisher = {
         const bv = bulVals(); if (bv.some(v => v !== '' && !/^\d+$/.test(v))) { const er = m.querySelector('#pubErr'); er.textContent = 'Si informás bultos, tiene que ser un número entero (o dejalo vacío).'; er.hidden = false; ev.target.disabled = false; return; }
         rows.forEach((r, i) => { r.bultos = bv[i] === '' ? null : parseInt(bv[i], 10); });
         const avisos = m._avisos = [...new Set([...(m._avisos || []), ...await this.ajustarPisos(rows, carrier, (m.querySelector('#pubResp') || {}).value || null)])];   // UN CLIC: nunca por debajo del saldo exigible (el aviso se conserva si hay reintento)
+        let armar = null;
         const keep = rows.map(r => ({ r, monto: r.monto, obs: r.obsPago }));
         // V4.20: MONTO publicado = neto a cobrar (con la nota descontada: primero mercadería, luego envío). El detalle de las notas
         // de crédito YA NO va a la hoja ni al PDF operativo: OBSERVACIONES DE PAGO lleva solo lo que escribió el operador.
@@ -1681,6 +1734,7 @@ const Publisher = {
         try {
         const respSel = m.querySelector('#pubResp');
         const pl = await this.payload(carrier, respSel ? respSel.value : null); const veh = m.querySelector('#pubVeh'); if (veh && veh.value) pl.vehicle_id = veh.value;
+        pl.okd_intento = m._autoRetry || 0;   // 09/12/2026: en el último intento el servidor acepta y deja advertencia (nunca bloquea por importes)
         const aplicadas = new Set(rows.flatMap(r => (r.nocList || []).map(n => n.fingerprint)));
         pl.noc_release = [...new Set(rows.flatMap(r => r.nocLiberarAlPublicar || []))].filter(fp => !aplicadas.has(fp));
         pl.financing = this.financingPayload(rows); // snapshot de financiación propia (plan real) al publicar
@@ -1691,27 +1745,37 @@ const Publisher = {
         pl.rules_version = window.OKD_RULES_VERSION || null; pl.routing_rules_version = window.OKD_ROUTING_VERSION || null;
         pl.summary = sheetSummary(rows);
         // El PDF sale SIEMPRE de este snapshot publicado (columnas de la plantilla vigente al publicar)
-        const ec = Config.get().exportCols.slice(); Config.get().exportCols = ec.map(() => true);
-        let model; try { model = ExportModel.build(); } finally { Config.get().exportCols = ec; }
         // Cada salida según su flag de la plantilla (snapshot completo de la plantilla en pl.template)
-        const ctxT = { responsable: (resp.find(u => u.id === pl.responsable_id) || {}).full_name || '', summary: pl.summary }, base = JSON.stringify(model);
-        const out = flag => { const mm = JSON.parse(base); if (cols) ExportModel.applyTemplate(mm, cols, ctxT, flag); return mm; };
-        pl.pdf_model = out('pdf'); pl.xlsx_model = out('excel'); pl.screen_model = out('screen');
+        const ctxT = { responsable: (resp.find(u => u.id === pl.responsable_id) || {}).full_name || '', summary: pl.summary };
+        armar = () => {   // 10/12/2026: la misma función arma los modelos antes de publicar y, si el servidor cambió importes, con la versión GUARDADA
+          const kp = rows.map(r => ({ r, monto: r.monto })); rows.forEach(r => { const t = Money.net(r).total; if (t != null) r.monto = t; });
+          try {
+            const ec = Config.get().exportCols.slice(); Config.get().exportCols = ec.map(() => true);
+            let model; try { model = ExportModel.build(); } finally { Config.get().exportCols = ec; }
+            const base = JSON.stringify(model), out = flag => { const mm = JSON.parse(base); if (cols) ExportModel.applyTemplate(mm, cols, ctxT, flag); return mm; };
+            return { pdf_model: out('pdf'), xlsx_model: out('excel'), screen_model: out('screen') };
+          } finally { kp.forEach(k => { k.r.monto = k.monto; }); }
+        };
+        Object.assign(pl, armar());
         var plOut = pl;
         } finally { keep.forEach(k => { k.r.monto = k.monto; k.r.obsPago = k.obs; }); }
         const pl = plOut;
         if (external) {
           const r = await b.dispatchExternal(pl);
+          avisos.push(...await this.versionGuardada(r, pl, rows, armar));   // 10/12/2026: PDF / Excel / pantalla = importes GUARDADOS
           RouteStore.published = { id: r.id, number: r.number, at: r.dispatched_at || r.completed_at || r.published_at, carrier: carrier.name, responsable: '', mode: 'EXTERNAL' };
           RouteStore.log({ tipo: 'hoja despachada a transporte tercerizado', numero: r.number, transportista: carrier.name, version: r.version || 1 }); await RouteStore.flush();
           m.remove(); toast('Hoja ' + r.number + ' despachada a ' + carrier.name + ' · registrada en informes.' + (avisos.length ? ' · ' + avisos.join(' · ') : '')); SheetTabs.render();
+          (this._modeloPublicado = this._modeloPublicado || {})[r.id] = pl.pdf_model;   // la impresión directa reproduce ESTA hoja publicada
           await this.afterPublish(r, pl.pdf_model, false); await this.render();
           const pb = document.getElementById('btnPrint'); if (pb) pb.click();
         } else {
           const r = await b.publish(pl);
+          avisos.push(...await this.versionGuardada(r, pl, rows, armar));   // 10/12/2026: PDF / Excel / pantalla = importes GUARDADOS
           RouteStore.published = { id: r.id, number: r.number, at: r.published_at, carrier: carrier.name, responsable: (resp.find(u => u.id === r.responsable_id) || {}).full_name || '', mode: 'APP' };
           RouteStore.log({ tipo: 'hoja publicada', numero: r.number }); await RouteStore.flush();
           m.remove(); toast('Hoja ' + r.number + ' publicada · disponible en tiempo real para ' + RouteStore.published.responsable + (avisos.length ? ' · ' + avisos.join(' · ') : '')); SheetTabs.render();
+          (this._modeloPublicado = this._modeloPublicado || {})[r.id] = pl.pdf_model;
           await this.afterPublish(r, pl.pdf_model, true); this.render();
         }
       } catch (e) {
@@ -1720,8 +1784,11 @@ const Publisher = {
         // Reserva huérfana (pedidos reservados por este borrador que NO están en ninguna parada): el servidor no los publica en silencio.
         const inSheet = new Set(RouteStore.rows.filter(r => r.sale).flatMap(r => RouteStore.stopOrders(r)));
         const free = orf.filter(x => !inSheet.has(x));
-        if ((free.length || /NOC_PISO/.test(msg)) && !m._autoRetry) {   // UN CLIC: se resuelve sin pedirle nada al operario y se reintenta una vez
-          m._autoRetry = true;
+        const saldoCambio = /NOC_PISO|NOC_TOPE_CC/.test(msg);   // 09/12/2026: el saldo cambió entre la revisión y la publicación (nada se guardó: la publicación es atómica)
+        if ((free.length || saldoCambio) && (m._autoRetry || 0) < 2) {   // UN CLIC: se recalcula y se reintenta solo (hasta 2 veces), sin pedirle nada al operario
+          m._autoRetry = (m._autoRetry || 0) + 1;
+          if (saldoCambio) { const t = 'El saldo del cliente cambió mientras se publicaba: importes recalculados automáticamente (mercadería primero, después envío)';
+            m._avisos = [...new Set([...(m._avisos || []), t])]; RouteStore.log({ tipo: 'publicación reintentada: el saldo cambió', detalle: msg.slice(0, 200) }); }
           try { if (free.length) { await (window.OKD_BRIDGE && window.OKD_BRIDGE.orders).release(RouteStore.sheetId, free); RouteStore.log({ tipo: 'reservas sobrantes liberadas al publicar', pedidos: free.join(', ') }); }
                 er.hidden = true; ev.target.disabled = false; m._accion = null; ev.target.click(); return; } catch (x) { }   // el reintento es la MISMA acción
         }
@@ -1732,9 +1799,44 @@ const Publisher = {
             try { await ob.release(RouteStore.sheetId, free); RouteStore.log({ tipo: 'reservas huérfanas liberadas', pedidos: free.join(', ') }); er.hidden = true; ev.target.click(); }
             catch (x) { er.textContent = 'No se pudieron liberar: ' + (x.message || x); }
           };
-        } else er.textContent = msg;
+        } else er.textContent = /NOC_PISO|NOC_TOPE_CC/.test(msg) ? 'NO SE PUBLICÓ · el saldo del cliente siguió cambiando mientras se publicaba. No se guardó nada: volvé a tocar el botón. (' + msg + ')'
+          : /Failed to fetch|NetworkError|network|timeout|tiempo de espera|ECONN|\b50[234]\b|sin conexión/i.test(msg) ? 'PROBLEMA TÉCNICO · no hubo comunicación con el servidor. No se publicó nada: revisá la conexión y volvé a tocar el botón. (' + msg + ')'
+          : 'NO SE PUBLICÓ · control de integridad del servidor: ' + msg;   // 09/12/2026: técnico / integridad / saldo, diferenciados
       }
     };
+  },
+  // 10/12/2026 · VERSIÓN GUARDADA. La publicación guarda los importes DEFINITIVOS (el servidor los recalcula en la misma operación: si el saldo
+  // cambió durante el clic, nunca se rechaza ni se acepta el importe viejo). Si alguno cambió (models_stale), las filas toman lo guardado y
+  // PDF / Excel / pantalla se rearman y se reemplazan en el servidor, que solo acepta modelos con los importes guardados.
+  aplicarGuardada(rows, stops) {
+    const avisos = [], ars = v => '$' + Number(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    (stops || []).forEach((st, i) => {
+      const r = rows[i]; if (!r || !st || !st.cobranza_ajuste) return;
+      const m = Math.round((Number(st.merchandise_amount) || 0) * 100) / 100, sh = Math.round((Number(st.shipping_fee) || 0) * 100) / 100;
+      if ((r.nocList || []).length) { r.nocDescartadas = [...(r.nocDescartadas || []), ...r.nocList]; r.nocList = []; r.nocApplied = 0; }   // la nota se liberó en la publicación
+      r.montoManual = true; r.montoMercaderiaManual = m; r.saldoRevisado = { amount: m, by: 'importe definitivo (servidor)', at: new Date().toISOString() };
+      if (r.hasShip || sh > 0) { r.hasShip = true; r.shipCostManual = true; r.shipCost = sh; }
+      r.monto = Money.net(r).total;
+      const a = st.cobranza_ajuste;
+      avisos.push('Pedido ' + r.mainOrder + ': importe guardado ' + ars(m + sh) + ' (mercadería ' + ars(m) + (r.hasShip ? ' + envío ' + ars(sh) : '') + '; el saldo del cliente cambió mientras se publicaba)');
+      RouteStore.log({ tipo: 'importe definitivo guardado al publicar', pedido: r.mainOrder, antes: ars((Number(a.mercaderia_enviada) || 0) + (Number(a.envio_enviado) || 0)), final: ars(m + sh), fuentes: (a.fuentes || []).join(' · ') });
+    });
+    return avisos;
+  },
+  async versionGuardada(r, pl, rows, armar) {
+    const rb = this.bridge();
+    if (typeof armar === 'function' && r && r.id) this._armarGuardada = async (id, s) => {   // reintento del PDF en esta sesión (respuesta perdida)
+      if (id !== r.id || !s || !Array.isArray(s.stops)) return null;
+      this.aplicarGuardada(rows, s.stops); const mm = armar();
+      try { if (rb && rb.refreshModels) await rb.refreshModels(id, mm); } catch (e) { return null; }
+      return mm; };
+    const snap = r && r.sheet_snapshot; if (!snap || !snap.models_stale || typeof armar !== 'function') return [];
+    const avisos = this.aplicarGuardada(rows, snap.stops);
+    const mm = armar(); Object.assign(pl, mm);
+    try { if (rb && rb.refreshModels) await rb.refreshModels(r.id, mm); }
+    catch (e) { RouteStore.log({ tipo: 'PDF de la versión guardada pendiente de registrar', numero: r.number, error: String(e.message || e).slice(0, 160) }); }   // el reintento del PDF lo recupera
+    try { await RouteStore.flush(); } catch (e) { }
+    return avisos;
   },
   // ===== PDF automático al publicar (RC1.2): se guarda en Storage privado; la descarga es aparte y nunca revierte la publicación =====
   async afterPublish(r, model, allowDownload = true) {
@@ -1763,7 +1865,8 @@ const Publisher = {
   },
   async retryPdf() {
     const pub = RouteStore.published, snap = await this.bridge().pdf.snapshot(pub.id); // siempre desde lo publicado
-    await this.makePdf(pub.id, snap.number, pub.pdf.version, snap.pdf_model); delete RouteStore.published.pdf.bytes; await RouteStore.flush(); this.render();
+    if (snap.version !== pub.pdf.version) throw new Error('La versión de la hoja cambió.');
+    await this.makePdf(pub.id, snap.number, pub.pdf.version, ExportModel.fromPublished(snap)); delete RouteStore.published.pdf.bytes; await RouteStore.flush(); this.render();
   },
   async downloadPdf() {
     const pub = RouteStore.published; const blob = await this.bridge().pdf.download(pub.id, pub.pdf.version);
@@ -1999,6 +2102,11 @@ function manualSaldoOk(row) {
   const s = row.saldoRevisado, v = row.montoMercaderiaManual;
   return !!(row.montoManual && s && v != null && Number.isFinite(Number(v)) && Number(v) >= 0 && Math.abs(Number(s.amount) - Number(v)) < 0.005);
 }
+// 10/12/2026 · aviso para Despacho en el detalle de la fila: qué comprobante falta en el informe Saldo comprobante (o por qué no hay saldo)
+function faltaFacturaTxt(row) {
+  const i = [].concat(row.linkFlags || [], (row.calc && row.calc.flags) || []).find(x => SALDO_AUSENTE.has(x.code));
+  return i ? i.text : '';
+}
 // guarda el importe de mercadería escrito por el operador (tabla o panel REVISAR) y, si es válido, marca revisado el saldo ausente
 function setManualAmount(row, raw) {
   const txt = String(raw == null ? '' : raw).trim(), v = txt === '' ? null : parseMoney(txt);
@@ -2008,6 +2116,7 @@ function setManualAmount(row, raw) {
   const ok = v != null && Number.isFinite(Number(v)) && Number(v) >= 0;
   const had = !!row.saldoRevisado;
   row.saldoRevisado = ok ? { amount: Number(v), operador_id: window.OKD_ME?.id, at: new Date().toISOString() } : null;
+  if (ok) row.reviewBlocked = null;   // 10/12/2026: ningún cartel de un intento anterior
   if (ok && !had) RouteStore.log({ tipo: 'saldo revisado por importe manual', pedido: row.mainOrder, importe: Number(v) });
   Money.apply(row);
   return ok;
@@ -2154,9 +2263,10 @@ const Txt = {
     const tot = L('TOTAL:', ars(p.total), 'total');
     // 03/12/2026: mercadería cobrada → «MERCADERÍA COBRADA»; se cobra solo el envío pendiente (o $ 0,00). Ningún importe manual la vuelve a sumar.
     if (k.m) {
-      if (!row.hasShip || (!k.s && !(p.ship > 0))) return [L('', 'MERCADERÍA COBRADA', 'muted'), tot];
-      if (k.s) return [L('', 'MERCADERÍA COBRADA', 'muted'), L('ENVÍO:', 'COBRADO', 'muted'), tot];
-      return [L('', 'MERCADERÍA COBRADA', 'muted'), L(mS + ' — ENVÍO:', ars(p.ship), 'ship'), tot];
+      const mc = L('MERCADERÍA COBRADA ·', ars(0), 'muted');   // 07/12/2026: «MERCADERÍA COBRADA · $ 0,00»; el envío, según su propia marca
+      if (!row.hasShip || (!k.s && !(p.ship > 0))) return [mc, tot];
+      if (k.s) return [mc, L('ENVÍO:', 'COBRADO', 'muted'), tot];
+      return [mc, L(mS + ' — ENVÍO:', ars(p.ship), 'ship'), tot];
     }
     if (p.noc > 0) {   // con nota de crédito: medio + importe A COBRAR (mercadería y envío netos); sin detalle de la nota
       if (p.total === 0) return [L('', 'NO COBRAR · saldo cubierto'), tot];
@@ -2246,7 +2356,7 @@ const Groups = {
   // Importes de una entrega separados por forma de pago (y tipo de comprobante)
   parts(row) {
     if (row.payOverride) return row.monto > 0 ? [{ method: row.payMain, amt: row.monto, tipo: Normalizer.compType(row.mainDoc) }] : [];
-    const p = Money.parts(row), t = d => Normalizer.compType(d);
+    const p = Money.net(row), t = d => Normalizer.compType(d);   // 07/12/2026: por medio de pago, los mismos importes que «Modo de pago» (con la NOC aplicada)
     if (p.total == null) return [];
     return [{ method: row.payMain, amt: p.main, tipo: t(row.mainDoc) }, { method: row.payShip, amt: p.ship, tipo: t(row.shipDoc) || 'NDP' }].filter(x => x.amt > 0);
   },
@@ -2314,7 +2424,7 @@ const UI = {
       if (ob && !RouteStore.published) ob.release(RouteStore.sheetId, null).catch(() => {});
       RouteStore.rows = []; RouteStore.sheetId = sheetUid(); RouteStore.sheetDate = todayISO(); RouteStore.showCash = true; RouteStore.showCheques = true; RouteStore.showTransfers = true; $('#optCash').checked = true; $('#optCheques').checked = true; $('#optTransfers').checked = true; $('#sheetDate').value = isoToDMY(RouteStore.sheetDate); RouteStore.save(); $('#log').innerHTML = ''; this.renderTable();
     });
-    $('#btnPrint').addEventListener('click', () => ShipConfirm.guard('print', () => this.print()));
+    $('#btnPrint').addEventListener('click', () => ShipConfirm.guard('print', () => this.imprimir()));
     $('#btnExport').addEventListener('click', () => ShipConfirm.guard('excel', () => ExcelExporter.export()));
     $('#btnPdf').addEventListener('click', () => ShipConfirm.guard('pdf', () => PdfExporter.export()));
     $('#btnPublish').addEventListener('click', () => ShipConfirm.guard('publish', () => Publisher.open()));
@@ -2971,14 +3081,17 @@ const UI = {
     const fav = c && c.favorTotal > 0.004 ? c.favor : [];
     const pend = c && c.oldPending && c.oldPending.length ? (c.movements || []).filter(m => m.cat === 'old' && !m.decision) : [];
     const sum = '<div class="dsum">' +
-      (st.issues.some(i => SALDO_AUSENTE.has(i.code)) ? '<div class="wide"><b>Revisá el importe a cobrar</b>El informe no permite verificar el saldo. Confirmá si el importe es correcto o corregilo en Revisar.</div>' : '') +
+      // 10/12/2026: el importe se corrige ACÁ MISMO (nunca se toma del informe de Pedidos; vacío ≠ $0)
+      (st.issues.some(i => SALDO_AUSENTE.has(i.code)) || (row.monto == null && row.stopType !== 'TAREA' && row.stopType !== 'UBICACION_INTERNA') || manualSaldoOk(row) ? '<div class="wide dfix"><b>' + (manualSaldoOk(row) ? 'Importe guardado por Despacho' : 'Revisá el importe a cobrar') + '</b>' +
+        esc(faltaFacturaTxt(row) || 'El informe no permite verificar el saldo.') + ' <label>Importe de mercadería <input class="ed" data-damt inputmode="decimal" placeholder="$" value="' + (manualSaldoOk(row) ? esc(num(row.montoMercaderiaManual)) : '') + '"></label> ' +
+        '<button class="btn soft" type="button" data-act="dsave">GUARDAR IMPORTE</button><small> Al guardarlo, la revisión de saldo queda hecha.</small><span class="shiperr" data-derr hidden></span></div>' : '') +
       '<div><span>Mercadería</span><b>' + (p.main == null ? '—' : ars(p.main)) + '</b></div>' +
       (row.hasShip ? '<div><span>Envío</span><b>' + (p.ship == null ? '—' : ars(p.ship)) + '</b></div>' : '') +
       '<div class="t"><span>Total a cobrar</span><b>' + (row.monto == null ? 'PENDIENTE' : ars(row.monto)) + '</b></div>' +
       '<div><span>Saldo a favor</span><b>' + (fav.length ? ars(c.favorTotal) : '—') + '</b></div>' +
       '<div class="wide"><span>Origen y fecha</span><b>' + (fav.length ? esc(fav.map(x => Normalizer.shortComp(x.comp) + ' · ' + isoToDMY(x.d)).join(' / ')) : '—') + '</b></div>' +
       '<div class="wide"><span>Qué pasa</span><b>' + esc(statusLines(row).join(' · ') || st.label) + '</b></div>' +
-      (row.reviewBlocked && !row.reviewed ? '<div class="wide oldq"><span>NO SE PUEDE MARCAR COMO REVISADO</span>' + esc(row.reviewBlocked) + '</div>' : '') +
+
       (row.reviewLegacy && !row.reviewed ? '<div class="wide oldq"><span>REVISADO QUITADO — VOLVER A VERIFICAR</span>Esta marca pertenecía a una versión anterior y debe confirmarse nuevamente.</div>' : '') +
       (row.reviewLost && !row.reviewed && !row.reviewLegacy ? '<div class="wide oldq"><span>REVISADO QUITADO</span>' + esc(row.reviewLost) + '</div>' : '') +
       (pend.length ? '<div class="wide oldq"><span>REVISAR CRÉDITO ANTIGUO</span>' + pend.map(m => '<div>' + esc(Normalizer.shortComp(m.comp)) + ' · ' + isoToDMY(m.d) + ' · ' + ars(m.amt) + ' — <button class="linkbtn" type="button" data-act="oldinc" data-k="' + esc(m.key) + '">sigue en la cuenta corriente: excluir y cobrar</button> · <button class="linkbtn" type="button" data-act="oldused" data-k="' + esc(m.key) + '">ya fue utilizado</button></div>').join('') + '</div>' : '') +
@@ -3151,12 +3264,26 @@ const UI = {
       RouteStore.log({ tipo: 'monto elegido por operador', pedido: row.mainOrder, criterio: act === 'usebase' ? 'saldo de comprobantes' : 'saldo cuenta corriente', monto: row.monto });
       RouteStore.save(); this.replaceRow(row); return;
     }
+    if (act === 'dsave') {   // 10/12/2026: «Guardar importe» en el detalle de la fila (mismo efecto que en Revisar)
+      const d = $('tr.detail[data-for="' + row.id + '"]'), inp = d && d.querySelector('[data-damt]'), er = d && d.querySelector('[data-derr]');
+      if (!setManualAmount(row, inp ? inp.value : '')) { if (er) { er.textContent = 'Ingresá un importe válido (número mayor o igual a 0).'; er.hidden = false; } return; }
+      row.reviewBlocked = null; CalculationEngine.computeAll(RouteStore.rows); RouteStore.save(); this.replaceRow(row);
+      const tr2 = $('tr.main-row[data-id="' + row.id + '"]'); if (tr2) tr2.insertAdjacentHTML('afterend', this.detailHTML(row));
+      if (typeof UI !== 'undefined' && UI.renderCards) UI.renderCards(); toast('Importe guardado: ' + ars(row.monto)); return;
+    }
     if (act === 'review') {
       const st = baseStatus(row);
+      // cobranza (saldo / factura / cuenta corriente / importe vacío): no se rechaza, se lleva al importe en el MISMO detalle
+      if (st.blocking && st.issues.filter(i => (i.level === 'error' || i.level === 'warn') && !SALDO_AUSENTE.has(i.code)).length === 0) {
+        row.reviewBlocked = null; this.replaceRow(row);
+        const tr2 = $('tr.main-row[data-id="' + row.id + '"]'); if (tr2) tr2.insertAdjacentHTML('afterend', this.detailHTML(row));
+        const inp = $('tr.detail[data-for="' + row.id + '"] [data-damt]'); if (inp) { inp.focus(); inp.scrollIntoView({ block: 'center' }); }
+        return;
+      }
       if (st.blocking) {
         const todo = st.issues.filter(i => i.level === 'error' || i.level === 'warn').map(i => i.code === 'REVISAR' ? i.text : i.code).concat(row.monto == null && !st.issues.some(i => i.level === 'error') ? ['Completar el monto'] : []);
         const msg = 'No se puede marcar como revisado. Primero resolvé: ' + (todo.length ? todo.join(' · ') : st.label) + '.';
-        row.reviewBlocked = msg; toast(msg, 6000); this.replaceRow(row);
+        toast(msg, 6000); this.replaceRow(row);   // 10/12/2026: el aviso ya no queda guardado en la fila
         const tr2 = $('tr.main-row[data-id="' + row.id + '"]'); if (tr2) tr2.insertAdjacentHTML('afterend', this.detailHTML(row));
         return;
       }
@@ -3202,8 +3329,18 @@ const UI = {
   },
 
   /* ----- impresión ----- */
-  print() {
-    const m = ExportModel.build();
+  // 07/12/2026: una hoja PUBLICADA se imprime (y se reimprime) desde SU versión guardada: mercadería, envío, medios, subtotales y total de cada
+  // parada tal como se publicaron. Nunca desde valores anteriores del borrador. Si no se puede leer, no se imprime otra cosa: se avisa.
+  async imprimir() {
+    const pub = RouteStore.published;
+    if (!(pub && pub.id)) return this.print();
+    let mm = (Publisher._modeloPublicado || {})[pub.id];
+    if (!mm) { try { const sn = await window.OKD_ONLINE.api.routePdfSnapshot(pub.id); mm = ExportModel.fromPublished(sn); } catch (e) { mm = null; } }
+    if (!mm) { toast('No se pudo leer la hoja publicada ' + (pub.number || '') + ' para imprimirla. Reintentá, o descargá su PDF desde Hojas publicadas.', 7000); return; }
+    return this.print(mm);
+  },
+  print(model) {
+    const m = model || ExportModel.build();
     const rows = m.rows;
     if (!rows.length) { toast('No hay entregas marcadas con SALE para imprimir.'); return; }
     const total = m.total, NCp = m.head.length, iM = m.idx.monto;
@@ -3281,7 +3418,56 @@ const CarrierFields = {
 
 /* ---------------- ExportModel (contenido común para Excel y PDF) ---------------- */
 const ExportModel = {
+  fromPublished(snapshot) {
+    if (!snapshot?.models_stale) return snapshot?.pdf_model;
+    const model = structuredClone(snapshot.pdf_model);
+    const stops = snapshot.stops;
+    if (!model || !Array.isArray(stops) || stops.length !== model.rows.length)
+      throw new Error('Faltan paradas para recuperar el PDF publicado.');
+    const byOrder = new Map();
+    for (const stop of stops.filter(s => s.cobranza_ajuste)) {
+      const order = String(stop.order_numbers?.find(n => String(n) !== String(stop.ship_order)) || '');
+      if (!order || byOrder.has(order)) throw new Error('No se pudo identificar el pedido para recuperar el PDF.');
+      byOrder.set(order, stop);
+    }
+    const corrected = new Map();
+    for (const row of model.rows) {
+      const order = String(row.mainOrder), stop = byOrder.get(order);
+      if (!stop) continue;
+      const main = Number(stop.merchandise_amount), ship = Number(stop.shipping_fee);
+      if (![main, ship].every(v => Number.isFinite(v) && v >= 0)) throw new Error('Importe guardado inválido.');
+      Object.assign(row, { montoManual: true, montoMercaderiaManual: main, shipCostManual: true,
+        shipCost: ship, nocList: [], nocApplied: 0, payOverride: '', monto: r2(main + ship) });
+      if (Money.net(row).total !== row.monto) throw new Error('El desglose del PDF difiere de la parada publicada.');
+      corrected.set(order, row);
+    }
+    if (corrected.size !== byOrder.size) throw new Error('Falta un pedido en el PDF publicado.');
+    const groups = new Map(Groups.list(model.rows).map(g => [g.key, g]));
+    for (const item of [...model.data, ...model.items]) {
+      if (item.type === 'sub') { item.g = groups.get(item.g.key); continue; }
+      const row = corrected.get(String(item.r.mainOrder));
+      if (!row) continue;
+      item.r = row; item.monto = row.monto; item.pending = false;
+      if (model.idx.monto >= 0) item.cells[model.idx.monto] = [{label:'', value:ars(row.monto), kind:'money'}];
+      if (model.idx.pago >= 0) item.cells[model.idx.pago] = Txt.pagoLines(row);
+      const action = model.template?.indexOf('accion') ?? -1;
+      if (action >= 0) item.cells[action] = [{label:'', value:row.monto > 0 ? 'ENTREGA + COBRO' : 'ENTREGA', kind:''}];
+    }
+    model.total = r2(model.rows.reduce((sum, row) => sum + (row.monto || 0), 0));
+    const expected = r2(stops.reduce((sum, stop) => sum + Number(stop.merchandise_amount || 0) + Number(stop.shipping_fee || 0), 0));
+    if (model.total !== expected) throw new Error('El total del PDF difiere de la hoja publicada.');
+    return model;
+  },
+  // 07/12/2026 (hoja 01-000059): UN importe final por parada en TODAS las salidas (Excel, impresión directa, PDF y modelo publicado).
+  // «Modo de pago» siempre muestra Money.net (mercadería y envío con la NOC aplicada) y la parada publicada guarda esos mismos importes;
+  // «Monto», el total y los subtotales salían de row.monto (sin la NOC), salvo durante la publicación. Acá se usa el mismo criterio que la
+  // publicación, sin recalcular saldos ni volver a descontar notas: solo se toma el importe que ya manda «Modo de pago».
   build() {
+    const rows = RouteStore.rows.filter(r => r.sale), prev = rows.map(r => r.monto);
+    rows.forEach(r => { const t = Money.net(r).total; if (t != null) r.monto = t; });
+    try { return this._build(); } finally { rows.forEach((r, i) => { r.monto = prev[i]; }); }
+  },
+  _build() {
     const rows = RouteStore.rows.filter(r => r.sale);
     const withOps = !!Config.get().opNotesInExcel;
     const carriers = Array.from(new Set(rows.map(r => r.transportista).filter(Boolean))).join(' / ') || 'Sin transportista';
@@ -3301,7 +3487,7 @@ const ExportModel = {
         cells.push([L(r.domicilio)]); cells.push([L(r.localidad)]);
         cells.push([L('No corresponde')]); cells.push([L('—')]); cells.push([L('')]); cells.push([L('TRANSPORTE INTERNO')]);
         if (withOps) cells.push([L('')]);
-        return { r, cells, ship: false, pending: false };
+        return { r, cells, ship: false, pending: false, monto: r.monto };
       }
       cells.push(r.hasShip
         ? [L(r.mainOrder || '—', 'MERCADERÍA:', 'main'), L(r.shipOrder || '—', 'ENVÍO:', 'ship')]
@@ -3318,7 +3504,7 @@ const ExportModel = {
         const ops = [].concat(r.opNotes || [], r.domicilioNote ? [r.domicilioNote] : [], (r.audit || []).map(a => 'Transportista cambiado de ' + (a.anterior || '—') + ' a ' + (a.nuevo || '—') + (a.original ? ' (original ' + a.original + ')' : '')));
         cells.push(ops.length ? ops.map(o => L(o)) : [L('')]);
       }
-      return { r, cells, ship: r.hasShip, pending: r.monto == null };
+      return { r, cells, ship: r.hasShip, pending: r.monto == null, monto: r.monto };   // importe final de la fila (lo usa el Excel: la fila viva no cambia)
     });
     // Insertar subtotal por cliente con más de una entrega
     const items = [];
@@ -3456,7 +3642,7 @@ const ExcelExporter = {
       if (d.type === 'sub') { this.subRow(ws, rIdx, gStart, d.g, NC, PM); rIdx++; gStart = rIdx; return; }
       if (d.gFirst) gStart = rIdx;
       i++;
-      const row = ws.getRow(rIdx), r = d.r;
+      const row = ws.getRow(rIdx), r = d.r, monto = d.monto !== undefined ? d.monto : r.monto;   // 07/12/2026: el importe final del modelo (modelos anteriores: el de la fila)
       let maxLines = 1;
       d.cells.forEach((lines, ci) => {
         const cell = row.getCell(ci + 1), src = m.src[ci];
@@ -3465,13 +3651,13 @@ const ExcelExporter = {
           const dm = String(r.fecha || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
           cell.value = dm ? new Date(Date.UTC(+dm[1], +dm[2] - 1, +dm[3])) : (r.fecha || ''); cell.numFmt = 'dd/mm/yyyy';
         } else if (src === 6) {
-          cell.value = r.monto == null ? 'REVISAR' : r.monto; cell.numFmt = '"$" #,##0.00';
+          cell.value = monto == null ? 'REVISAR' : monto; cell.numFmt = '"$" #,##0.00';
         } else if (src === 1 && !multi && /^\d+$/.test(lines[0].value)) {
           cell.value = Number(lines[0].value);
         } else cell.value = multi ? this.rich(lines) : lines[0].value;
         maxLines = Math.max(maxLines, this.wrapLines(lines, widths[ci]));
         cell.alignment = { vertical: 'top', horizontal: src === 6 ? 'right' : 'left', wrapText: true };
-        if (!multi) cell.font = { name: 'Calibri', size: 10, color: { argb: src === 6 && r.monto == null ? 'FFB42318' : 'FF0E1A22' }, bold: src === 6 };
+        if (!multi) cell.font = { name: 'Calibri', size: 10, color: { argb: src === 6 && monto == null ? 'FFB42318' : 'FF0E1A22' }, bold: src === 6 };
         const zebra = i % 2 ? 'FFF7FAFB' : 'FFFFFFFF';
         cell.fill = this.fill(d.ship && (src === 1 || src === 2 || src === 7) ? SOFT : (src === 6 && d.pending ? 'FFFDECEA' : zebra));
         cell.border = { bottom: { style: 'thin', color: { argb: 'FFD5DEE4' } }, right: { style: 'hair', color: { argb: 'FFD5DEE4' } } };
@@ -3798,7 +3984,7 @@ const PdfExporter = {
   window.addEventListener('hashchange', () => { if (/^#\/(despacho|nueva-hoja)/.test(location.hash)) CarrierCatalog.load(); });
   window.addEventListener('okd:carriers-changed', () => CarrierCatalog.load());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) CarrierCatalog.load(); });
-  SheetTabs.render(); Publisher.render();
+  SheetTabs.render(); Publisher.render(); Publisher.nocRevisarAlAbrir(RouteStore.sheetId);
   window.OKD_BOOTED = true; if (window.OKD_PENDING_RULES) { const f = window.OKD_PENDING_RULES; window.OKD_PENDING_RULES = null; window.OKD_APPLY_RULES(f); }
   if (window.OKD_PENDING_ROUTING) { const f = window.OKD_PENDING_ROUTING; window.OKD_PENDING_ROUTING = null; window.OKD_APPLY_ROUTING(f); }
   if (Publisher.bridge() && Publisher.bridge().subscribe) Publisher.bridge().subscribe(() => Publisher.render()); // estado en vivo

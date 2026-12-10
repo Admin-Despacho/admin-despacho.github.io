@@ -84,15 +84,15 @@ async def main():
             res('SAL-04 importe manual y revisión se conservan al recalcular, cambiar de hoja y recargar', a2 and a2['manual'] and a2['rev'] and a2['mm'] == 1500
                 and not any(c.split(':', 1)[1] in ABSENT for c in a2['codes']), a2)
             # (5) otros problemas reales siguen detectándose
-            ind = 'warn:ENVÍO NO ENCONTRADO' in a2['codes'] and a2['blocked']
+            ind = 'warn:ENVÍO NO ENCONTRADO' in a2['codes'] and not a2['blocked']   # 09/12/2026 · regla 3 de Administración: es un aviso, no bloquea (desde 01/12)
             await pg.evaluate('()=>{const r=RouteStore.rows.find(x=>String(x.mainOrder)==="72003"); r.compConflict="FAC [B] 0020-09999999"; }')
             cf = await pg.evaluate(ROW, '72003')
             await pg.evaluate('()=>{const r=RouteStore.rows.find(x=>String(x.mainOrder)==="72003"); delete r.compConflict; }')
-            res('SAL-05 otros problemas reales siguen: envío no encontrado (independiente) y comprobante distinto (error)', ind and 'error:COMPROBANTE DIFERENTE AL VINCULADO' in cf['codes'] and cf['blocked'], {'72001': a2['codes'], '72003': cf['codes']})
+            res('SAL-05 otros problemas reales siguen detectándose: envío no encontrado (aviso que NO bloquea) y comprobante distinto (error)', ind and 'error:COMPROBANTE DIFERENTE AL VINCULADO' in cf['codes'] and cf['blocked'], {'72001': a2['codes'], '72003': cf['codes']})
             # ===== PUBLICAR → REVISAR → resolver → continuar =====
             await open_publish(pg); p0 = await pend(pg); p1 = p0
             # V4.14: el panel REVISAR se abre DESPLEGADO al intentar publicar (antes había que tocarlo)
-            res('REV-01 REVISAR al publicar: el panel aparece desplegado con los pedidos pendientes y su motivo', p0['ready'] == 'REVISAR' and p0['open'] and p1['n'] == 4 and not p1['go']
+            res('REV-01 REVISAR al publicar: el panel aparece desplegado con los pedidos pendientes y su motivo', p0['ready'] == 'REVISAR' and p0['open'] and p1['n'] == 1 and not p1['go']   # 09/12/2026: solo 72002 (sin comprobante ni importe: falta de datos); «envío no encontrado» ya no bloquea (regla 3)
                 and all(r['motivos'] for r in p1['rows']), {'n': p1['n'], 'filas': p1['rows'][:2]})
             # V4.20: REVISAR muestra en grande qué bloquea y los controles para corregir DENTRO del recuadro, visibles sin desplazarse
             rv = await pg.evaluate('''()=>{const r=document.getElementById("pubReady"), p=document.getElementById("pubPend"), m=document.getElementById("publishModal");

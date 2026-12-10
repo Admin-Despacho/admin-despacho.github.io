@@ -561,7 +561,8 @@ export async function openHistory(api, me) {
     box.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => run(async () => {
       const v = +b.closest('tr').dataset.v, snap = await api.routePdfSnapshot(id);
       if (!window.PdfExporter && !(window.OKD_LEGACY && window.OKD_LEGACY.pdfBytes)) throw new Error('Abrí DESPACHO una vez para cargar el generador de PDF.');
-      await api.saveRoutePdf(id, v, snap.number, window.OKD_LEGACY.pdfBytes(snap.pdf_model));
+      if (snap.version !== v) throw new Error('La versión seleccionada difiere de la hoja guardada.');
+      await api.saveRoutePdf(id, v, snap.number, window.OKD_LEGACY.pdfBytes(window.OKD_LEGACY.modeloPdfGuardado(snap)));
     }, 'PDF regenerado desde el snapshot publicado.', again));
     box.querySelectorAll('[data-rres]').forEach(b => b.onclick = () => { const row = b.closest('[data-ret]'); run(() => api.resolveReturn(row.dataset.ret, b.dataset.rres, row.querySelector('[data-rnote]').value), 'Devolución ' + (b.dataset.rres === 'RESOLVED' ? 'resuelta' : 'rechazada') + '.', again); });
     box.querySelector('#hExcel').onclick = () => run(async () => {

@@ -143,6 +143,7 @@ export const SupabaseAdmin = {
   async confirmFinancingFrequency(id, freq, reason) { return this._rpc('confirm_financing_frequency', { p_plan: id, p_frequency: freq, p_reason: reason }); },
   async nocSheetFloors(p) { return this._rpc('noc_sheet_floors', { p }); },   // UN CLIC: pisos de toda la hoja (una llamada)
   async releaseCreditNote(sheetKey, fp) { return this._rpc('release_credit_note', { p_sheet_key: sheetKey, p_fingerprint: fp }); },
+  async nocReviewSheet(sheetKey) { return this._rpc('noc_review_sheet', { p_sheet_key: sheetKey }); },   // 07/12/2026: regla «cuenta corriente supera la factura»
   async decideCreditNote(fp, decision, reason) { return this._rpc('decide_credit_note', { p_fingerprint: fp, p_decision: decision, p_reason: reason }); },
   async listCreditNotes() { return sel(this.sb.from('credit_notes').select('*').order('created_at', { ascending: false }).limit(300)); },
   // Auditoría / dashboard / backup

@@ -170,7 +170,8 @@
 (function () {
   var K = 'okd_boot_retry_at', WAIT = 20000;
   window.OKD_BOOT = window.OKD_BOOT || 'CARGANDO';
-  function waitingUser() { var p = document.getElementById('pinGate'), l = document.getElementById('loginEmail'); return !!p || !!(l && l.offsetParent); }
+  // el login a la vista es una espera del usuario, salvo que ya haya tocado INGRESAR y se esté cargando su perfil (10/12/2026)
+  function waitingUser() { var p = document.getElementById('pinGate'), l = document.getElementById('loginEmail'); return !!p || (!window.OKD_TRAS_LOGIN && !!(l && l.offsetParent)); }
   function say(t) { var m = document.getElementById('okdBootMsg'); if (m) m.textContent = t; }
   // ACTUALIZAR: pide la versión nueva y ESPERA que quede instalada y activa; NO borra cachés (el service worker retira las viejas solo
   // después de instalar una completa). Sin conexión o si falla: se conserva el último shell que funcionaba.
@@ -212,15 +213,17 @@
       d.dataset.pending = '1';
       d.firstElementChild.firstElementChild.textContent = 'LA APLICACIÓN SIGUE CARGANDO';
     }
+    // 10/12/2026: CUALQUIER aviso (también uno de un temporizador anterior) se cierra cuando aparece el login, el PIN o la primera pantalla
     function sayPendingWhenReady() {
-      if (!d.dataset.pending || !d.isConnected) return;
+      if (!d.isConnected) return;
       if (window.OKD_BOOTED || waitingUser()) { d.remove(); return; }
       setTimeout(sayPendingWhenReady, 250);
     }
     document.body.appendChild(d);
-    if (pending) { say('Podés esperar. El aviso se cierra cuando el inicio termina.'); sayPendingWhenReady(); }
-    document.getElementById('okdBootRetry').onclick = function () { location.reload(); };
-    document.getElementById('okdBootUpdate').onclick = function () { window.OKD_UPDATE_APP(); };
+    if (pending) say('Podés esperar. El aviso se cierra cuando el inicio termina.');
+    d.querySelector('#okdBootRetry').onclick = function () { location.reload(); };
+    d.querySelector('#okdBootUpdate').onclick = function () { window.OKD_UPDATE_APP(); };
+    sayPendingWhenReady();
   };
   // una sola recarga automática cada 2 minutos; si vuelve a fallar, el panel (nunca carga infinita ni bucle de recargas)
   window.OKD_RECOVER = function (reason) {
@@ -230,12 +233,16 @@
   };
   window.OKD_BOOT_FAIL = function (reason) { if (!window.OKD_BOOTED) window.OKD_RECOVER(reason); };
   // vigila sin límite mientras no arranque: el PIN o el login a la vista son ESPERAS LEGÍTIMAS (no se interrumpen); si no, a los 20 s
-  (function watch(t0) { setTimeout(function () {
-    if (window.OKD_BOOTED || document.getElementById('okdBootFail')) return;
-    if (waitingUser()) { if (document.getElementById('pinGate')) window.OKD_BOOT = 'PIN'; return watch(Date.now()); }
-    if (Date.now() - t0 >= WAIT) { window.OKD_BOOT_PANEL('la carga superó ' + WAIT / 1000 + ' s', true); return; }
-    watch(t0);
-  }, 2000); })(Date.now());
+  // 10/12/2026: el aviso dice en qué ETAPA se demora (descarga del programa, sesión, perfil y permisos, PIN, primera pantalla)
+  var gen = 0;
+  function watch(t0, g) { setTimeout(function () {
+    if (g !== gen || window.OKD_BOOTED || document.getElementById('okdBootFail')) return;
+    if (waitingUser()) { if (document.getElementById('pinGate')) window.OKD_BOOT = 'PIN'; return watch(Date.now(), g); }
+    if (Date.now() - t0 >= WAIT) { window.OKD_BOOT_PANEL('la carga superó ' + WAIT / 1000 + ' s · etapa: ' + (window.OKD_BOOT_STAGE || 'descarga del programa'), true); return; }
+    watch(t0, g);
+  }, 2000); }
+  window.OKD_BOOT_WATCH = function () { gen++; watch(Date.now(), gen); };   // reinicia la vigilancia (p. ej. después de INGRESAR); el temporizador anterior se descarta
+  window.OKD_BOOT_WATCH();
   // archivo del programa (JS/CSS) que no se pudo cargar antes de arrancar → recuperación inmediata (el build quita onerror del script)
   window.addEventListener('error', function (ev) { var t = ev.target; if (!window.OKD_BOOTED && t && (t.tagName === 'SCRIPT' || (t.tagName === 'LINK' && /stylesheet|modulepreload/.test(t.rel)))) window.OKD_BOOT_FAIL('no se pudo cargar ' + (t.src || t.href || 'el programa')); }, true);
 })();

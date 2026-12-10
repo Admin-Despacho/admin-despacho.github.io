@@ -11,7 +11,9 @@ u.PORT = 4603 if MODO == 'publicar' else 4604; PUENTE_PORT = 55463 if MODO == 'p
 FIX = '/tmp/un_clic_int' if MODO == 'publicar' else '/tmp/un_clic_fix'; u.FIX = FIX
 ORD = ['27564', '27691', '27692', '27603', '27650', '27655', '27716', '27660']
 if MODO == 'despachar': ORD = ['27564', '27691', '27692', '27603', '27655', '27650', '27716', '27660']   # VICE en el orden INVERSO
-EXP = {'27564': (242944.00, 2000.00), '27691': (248131.70, 0), '27692': (80000.00, 0), '27603': (100000.00, 0), '27650': (0.00, 0), '27655': (20000.00, 0), '27716': (431389.00, 2000.00), '27660': (20000.00, 2000.00)}
+EXP = {'27564': (242944.00, 2000.00), '27691': (248131.70, 0), '27692': (80000.00, 0), '27603': (80000.00, 0), '27650': (0.00, 0), '27655': (20000.00, 0), '27716': (431389.00, 2000.00), '27660': (0.00, 2000.00)}
+# 09/12/2026 · reglas definitivas de Administración: 27603 → se cobra el saldo $80.000 (nunca más de lo que se debe; diferencia resuelta sola);
+# 27660 → «Mercadería cobrada: Sí» manda: la mercadería del pedido mixto no se cobra (solo el envío $2.000). Antes esperaba $100.000 y $20.000.
 R = []; EXPECTED = 9
 def res(n, ok, d=''): R.append((n, 'PASS' if ok else 'FAIL', str(d)[:700])); print('..', ' | '.join(R[-1]), flush=True)
 def puente(path, body):
@@ -97,7 +99,7 @@ async def main():
             res(f'SR-02 UNA acción (doble clic) → UNA sola hoja en el SERVIDOR REAL ({srvh.get("number")}) y una en la demo, con las 8 paradas en el MISMO orden ({seg} s)',
                 not err and srvh['hojas'] == 1 and demo.get('n') == 1 and [g[0] for g in guardada] == ORD, {'error': err, 'servidor': srvh['hojas'], 'demo': demo.get('n'), 'orden': [g[0] for g in guardada], 'llamadas': c})
             esperado = [[o, EXP[o][0], EXP[o][1]] for o in ORD]
-            res('SR-03 IMPORTES (servidor real): 27564 = $242.944,00 + $2.000,00 · 27691 = $248.131,70 · 27692 = $80.000 (NOC $20.000 aplicada) · 27603 = $100.000 (NOC $20.000,01 descartada) · 27650 = $0 (financiación + «Mercadería cobrada») · 27655 = $20.000 (ordinario) · 27716 = $431.389,00 + $2.000 (total original del borrador + envío) · 27660 = $0 (factura A financiada) + $20.000 (factura B) + $2.000 = $22.000',
+            res('SR-03 IMPORTES (servidor real): 27564 = $242.944,00 + $2.000,00 · 27691 = $248.131,70 · 27692 = $80.000 (NOC $20.000 aplicada) · 27603 = $80.000 (NOC $20.000,01 descartada; se cobra el saldo) · 27650 = $0 (financiación + «Mercadería cobrada») · 27655 = $20.000 (ordinario) · 27716 = $431.389,00 + $2.000 (total original del borrador + envío) · 27660 = $0 de mercadería («Mercadería cobrada: Sí», pedido mixto) + $2.000 de envío',
                 guardada == esperado, {'servidor': guardada, 'esperado': esperado})
             iguales = {'Constructor': fin == esperado, 'Ver hoja': demo.get('ver') == esperado, 'transportista (route_stops)': guardada == esperado, 'PDF': pdf == esperado, 'Excel': xls == esperado}
             res('SR-04 AL CENTAVO: Constructor = hoja guardada = Ver hoja = datos del transportista = PDF = Excel', all(iguales.values()), {'iguales': iguales, 'pdf': pdf, 'ver': demo.get('ver'), 'constructor': fin})
@@ -111,7 +113,7 @@ async def main():
             texto = ' '.join((pg_.extract_text() or '') for pg_ in PdfReader(io.BytesIO(base64.b64decode(b64))).pages) if b64 else ''
             ars = lambda v: f'{v:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
             faltan = [o for o in ORD if (EXP[o][0] + EXP[o][1]) > 0 and ars(EXP[o][0] + EXP[o][1]) not in texto]
-            res('SR-09 PDF GENERADO (el archivo que recibe Despacho): imprime el total de cada parada ($244.944,00 · $248.131,70 · $80.000,00 · $100.000,00 · $20.000,00 · $433.389,00 · $22.000,00) y NO $127.028,70 ni $421.389,00 ni $79.999,99',
+            res('SR-09 PDF GENERADO (el archivo que recibe Despacho): imprime el total de cada parada ($244.944,00 · $248.131,70 · $80.000,00 · $80.000,00 · $20.000,00 · $433.389,00 · $2.000,00) y NO $127.028,70 ni $421.389,00 ni $79.999,99',
                 bool(texto) and not faltan and not any(x in texto for x in ('127.028,70', '421.389,00', '79.999,99')), {'bytes_pdf': len(b64 or ''), 'faltan': faltan, 'muestra': texto[:200]})
             r608 = [x for x in srvh['reservas'] if x['order_id'] == '27608']; r609 = [x for x in srvh['reservas'] if x['order_id'] == '27609']
             res('SR-06 RESERVAS (servidor real): la SOBRANTE 27608 del propio borrador se liberó UNA vez; la 27609 de OTRA hoja se conserva', not r608 and len(r609) == 1 and r609[0]['sheet_key'] == 'OTRA-HOJA' and c['release'] == 1, {'reservas': srvh['reservas'], 'liberaciones': c['release']})

@@ -7,7 +7,7 @@ const money = source.slice(source.indexOf('const Money ='), source.indexOf('/* -
 const adjust = source.slice(source.indexOf('  async ajustarPisos('), source.indexOf('  async payload(', source.indexOf('  async ajustarPisos(')));
 const payment = source.slice(source.indexOf('  _pagoLines(row)'), source.indexOf('  pago(row)', source.indexOf('  _pagoLines(row)')));
 async function cobrar(row, saldo, fuente) {
-  const app = runInNewContext(money + '\n;({' + adjust + payment + 'async payload(){return {stops:[]}}, net:r=>Money.net(r)})', {
+  const app = runInNewContext(money + '\n;({' + adjust + payment + 'async nocRevisar(){return []}, async payload(){return {stops:[]}}, net:r=>Money.net(r)})', {
     window: {OKD_BRIDGE:{noc:{floors:async()=>[{i:0,floor_main:saldo,floor_ship:row.shipCost,fuentes:[row.mainOrder + ": " + fuente],desconocidos:[]}]}}},
     RouteStore:{log(){},async flush(){}}, r2:v=>Math.round(v*100)/100, ars:String
   });
@@ -22,7 +22,7 @@ it('cobra el saldo de FAC 2433 más el envío una sola vez',async()=>{
 it('restaura la marca financiada en un borrador viejo y el texto del PDF solo cobra envío',async()=>{
   const {neto,lineas}=await cobrar({...pedido,shipCost:2000,cobradoMainOrig:'Sí',cobradoMain:'No',payOverride:'ICBC 209995.90'},0,'FINANCIACION_PROPIA_APROBADA AUT-000012');
   expect(neto.total).toBe(2000);
-  expect(lineas.map(l=>(l.label?l.label+' ':'')+l.value)).toEqual(['MERCADERÍA COBRADA','EFECTIVO — ENVÍO: 2000','TOTAL: 2000']);
+  expect(lineas.map(l=>(l.label?l.label+' ':'')+l.value)).toEqual(['MERCADERÍA COBRADA · 0','EFECTIVO — ENVÍO: 2000','TOTAL: 2000']);
 });
 
 // 03/12/2026 · hojas 04-000022 y 07-000010: «Mercadería cobrada» manda (el servidor devuelve piso 0 para la mercadería marcada).
@@ -31,17 +31,17 @@ it('mercadería cobrada sin envío: $ 0,00 y «MERCADERÍA COBRADA» aunque el b
   const row = {mainOrder:'27809',auto:true,hasShip:false,cobradoMain:'Sí',montoManual:true,montoMercaderiaManual:219989,payMain:'ICBC',payOverride:'ICBC $ 219.989,00',calc:{suggested:219989,mainCollect:219989}};
   const {neto,lineas} = await cobrar(row, 0, 'MERCADERIA_COBRADA (marca del operario)');
   expect(neto.total).toBe(0); expect(row.cobradoMain).toBe('Sí');
-  expect(texto(lineas)).toEqual(['MERCADERÍA COBRADA','TOTAL: 0']);
+  expect(texto(lineas)).toEqual(['MERCADERÍA COBRADA · 0','TOTAL: 0']);
 });
 it('mercadería cobrada con envío pendiente: se cobra solo el envío', async () => {
   const {neto,lineas} = await cobrar({...pedido,cobradoMain:'Sí',cobradoShip:'No',shipCost:3500}, 0, 'MERCADERIA_COBRADA (marca del operario)');
   expect(neto.total).toBe(3500);
-  expect(texto(lineas)).toEqual(['MERCADERÍA COBRADA','EFECTIVO — ENVÍO: 3500','TOTAL: 3500']);
+  expect(texto(lineas)).toEqual(['MERCADERÍA COBRADA · 0','EFECTIVO — ENVÍO: 3500','TOTAL: 3500']);
 });
 it('mercadería y envío cobrados: $ 0,00', async () => {
   const {neto,lineas} = await cobrar({...pedido,cobradoMain:'Sí',cobradoShip:'Sí',shipCost:0}, 0, 'MERCADERIA_COBRADA (marca del operario)');
   expect(neto.total).toBe(0);
-  expect(texto(lineas)).toEqual(['MERCADERÍA COBRADA','ENVÍO: COBRADO','TOTAL: 0']);
+  expect(texto(lineas)).toEqual(['MERCADERÍA COBRADA · 0','ENVÍO: COBRADO','TOTAL: 0']);
 });
 it('entrega ordinaria sin marca: se cobra completa', async () => {
   const {neto,lineas} = await cobrar({mainOrder:'27654',auto:true,hasShip:false,cobradoMain:'No',payMain:'ICBC',calc:{suggested:551226.06,mainCollect:551226.06}}, 551226.06, 'saldo FAC [A] 0020-00002400');

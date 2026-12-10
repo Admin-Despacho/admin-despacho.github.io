@@ -170,7 +170,14 @@ export class DemoApi {
     if (cur && cur.status === 'OK') return cur;
     this.db.routePdfs[key] = { ...(cur || { route_id: routeId, route_version: version, attempts: 0 }), status: 'PDF_ERROR', error: msg, attempts: (cur ? cur.attempts : 0) + 1 }; this._save(); return this.db.routePdfs[key];
   }
-  async routePdfSnapshot(routeId) { this._refresh(); const me = await this.me(); { const rr = (this.db.routes2 || []).find(x => x.id === routeId); if (rr) this._routeScope(me, rr); } if (!hasPerm(me, 'routes.publish')) throw err('Sin permiso.', 'FORBIDDEN', 403); const r = this.db.routes2.find(x => x.id === routeId); return { number: r.number, version: r.version || 1, pdf_model: r.sheet_snapshot.pdf_model }; }
+  async routeRefreshModels(routeId, models) {   // = route_refresh_models: solo si la hoja guardada quedó con models_stale y el total coincide
+    this._refresh(); const r = (this.db.routes2 || []).find(x => x.id === routeId); if (!r) throw err('NOT_FOUND', 'NOT_FOUND', 404);
+    const sn = r.sheet_snapshot || {}; if (!sn.models_stale) return { ok: true, repeated: true };
+    const tot = Math.round((r.stops || []).reduce((t, s) => t + (Number(s.merchandise_amount) || 0) + (Number(s.shipping_fee) || 0), 0) * 100) / 100;
+    if (Math.round(Number(models && models.pdf_model && models.pdf_model.total) * 100) / 100 !== tot) throw err('MODEL_MISMATCH: el total del PDF no coincide con la hoja guardada', 'MODEL_MISMATCH', 409);
+    Object.assign(sn, { pdf_model: models.pdf_model, xlsx_model: models.xlsx_model, screen_model: models.screen_model, models_stale: false }); r.sheet_snapshot = sn; this._save(); return { ok: true, repeated: false, total: tot };
+  }
+  async routePdfSnapshot(routeId) { this._refresh(); const me = await this.me(); { const rr = (this.db.routes2 || []).find(x => x.id === routeId); if (rr) this._routeScope(me, rr); } if (!hasPerm(me, 'routes.publish')) throw err('Sin permiso.', 'FORBIDDEN', 403); const r = this.db.routes2.find(x => x.id === routeId); const st = !!r.sheet_snapshot.models_stale; return { number: r.number, version: r.version || 1, pdf_model: r.sheet_snapshot.pdf_model, models_stale: st, stops: st ? r.sheet_snapshot.stops : null }; }
   async downloadRoutePdf(routeId, version) {
     this._refresh(); const me = await this.me(); const r = this.db.routes2.find(x => x.id === routeId);
     if (!(hasPerm(me, 'routes.view_all') || (r && r.responsable_id === me.id))) throw err('ACCESO NO AUTORIZADO', 'FORBIDDEN', 403);
@@ -287,7 +294,7 @@ export class DemoApi {
     if (!hasPerm(me, 'routes.publish')) throw err('FORBIDDEN', 'FORBIDDEN', 403);
     const draft = this._draft(p.sheet_key, me, true, false);   // mismo control de borrador que publishRoute
     if (draft.status === 'PUBLICADA') return (this.db.routes2 || []).find(r => r.id === draft.route_id);   // reintento
-    if (this._qaCheckFloors) this._qaCheckFloors(p);   // = noc_check_publication (también enganchado en dispatch_external_route)
+    if (this._qaCheckFloors) this._qaCheckFloors(p, me);   // = noc_check_publication (también enganchado en dispatch_external_route)
     this._orphanCheck(p.sheet_key, [...new Set((p.stops || []).flatMap(st => (st.order_numbers || []).map(String)))]);   // = dispatch_external_route: reservas sobrantes (captura 17:06)
     const carrier = this._carriers().find(c => c.id === p.carrier_id && c.active !== false);
     if (!carrier) throw err('BAD_CARRIER: elegí el transportista', 'BAD_CARRIER', 400);
@@ -313,7 +320,7 @@ export class DemoApi {
     if (!hasPerm(me, 'routes.publish')) throw err('No tenés permiso para publicar.', 'FORBIDDEN', 403);
     const R = this.db.routes2 = this.db.routes2 || [];
     const draft = this._draft(p.sheet_key, me, true, false);
-    if (this._qaCheckFloors && draft.status !== 'PUBLICADA') this._qaCheckFloors(p);   // = noc_check_publication del servidor
+    if (this._qaCheckFloors && draft.status !== 'PUBLICADA') this._qaCheckFloors(p, me);   // = noc_check_publication del servidor
     if (draft.status === 'PUBLICADA') return R.find(r => r.id === draft.route_id); // reintento
     { const F = this.db.financialRules || [{ version: 1 }], cur = F[F.length - 1].version, v = p.rules_version; // obligatorio y EXACTO (como el servidor)
       if (v == null || v === '') throw err('RULES_REQUIRED: la hoja debe calcularse con la versión vigente de las reglas financieras (v' + cur + ')', 'RULES_REQUIRED', 409);

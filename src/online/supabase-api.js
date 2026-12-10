@@ -22,6 +22,12 @@ export class SupabaseApi {
       if (/banned/i.test(m) || code === 'user_banned') throw new Error('Usuario sin acceso. Consultá con Administración.');
       if (code === 'email_not_confirmed' || /email not confirmed/i.test(m)) throw Object.assign(new Error('Tu email todavía no está confirmado. Abrí el enlace de invitación que te llegó por correo o pedí a Administración que te la reenvíe.'), { code: 'EMAIL_NOT_CONFIRMED' });
       if (code === 'over_request_rate_limit' || /rate limit|too many/i.test(m)) throw Object.assign(new Error('Demasiados intentos seguidos. Esperá unos minutos y volvé a probar.'), { code: 'RATE_LIMIT' });
+      // 10/12/2026: un corte de conexión o un servidor que no responde NO son «contraseña incorrecta»
+      const st = Number(error.status) || 0;
+      if (st >= 500) throw Object.assign(new Error('El servidor no respondió (' + st + '). Esperá un momento y tocá INGRESAR de nuevo.'), { code: 'SERVER' });
+      if (st === 0 || error.name === 'AuthRetryableFetchError' || /failed to fetch|network|load failed|fetch/i.test(m))
+        throw Object.assign(new Error('No hay conexión con el servidor. Revisá la señal o el WiFi y tocá INGRESAR de nuevo.'), { code: 'NETWORK' });
+      if (code && code !== 'invalid_credentials' && st !== 400) throw Object.assign(new Error('No se pudo ingresar: ' + m), { code: 'AUTH_ERROR' });
       throw Object.assign(new Error('Email o contraseña incorrectos.'), { code: 'INVALID_CREDENTIALS' });
     }
     return { userId: data.user.id };
@@ -89,6 +95,7 @@ export class SupabaseApi {
   }
   async routePdfError(routeId, version, msg) { return this._rpc('register_route_pdf', { p_route: routeId, p_version: version, p_path: null, p_error: msg }); }
   async routePdfSnapshot(routeId) { return this._rpc('route_pdf_snapshot', { p_route: routeId }); }
+  async routeRefreshModels(routeId, models) { return this._rpc('route_refresh_models', { p_route: routeId, p_models: models }); }   // 10/12/2026
   async downloadRoutePdf(routeId, version) {
     const { data: p } = await this.sb.from('route_pdfs').select('storage_path, status').eq('route_id', routeId).eq('route_version', version).maybeSingle();
     if (!p || p.status !== 'OK') throw new Error('El PDF todavía no está generado.');
@@ -127,7 +134,9 @@ export class SupabaseApi {
   }
   async me() {
     const s = await this.getSession(); if (!s) return null;
-    const { data: p } = await this.sb.from('profiles').select('*').eq('id', s.userId).maybeSingle();
+    const { data: p, error: pe } = await this.sb.from('profiles').select('*').eq('id', s.userId).maybeSingle();
+    // 10/12/2026: sin respuesta del servidor NO es «usuario inexistente»: se informa el motivo con REINTENTAR (no se vuelve al login en silencio)
+    if (pe) throw Object.assign(new Error('No se pudo cargar tu perfil (' + (pe.message || 'sin respuesta del servidor') + ').'), { code: 'PERMISSIONS_UNAVAILABLE' });
     if (!p) return null;
     // Sesiones cerradas por Administración: el token actual quedó sin permisos en el servidor; acá se cierra también en pantalla.
     if (p.sessions_revoked_at && s.iat && s.iat * 1000 < Date.parse(p.sessions_revoked_at)) { this.revokedNotice = true; try { sessionStorage.setItem('okd_revoked', '1'); } catch (e) { } await this.signOut(); return null; }
