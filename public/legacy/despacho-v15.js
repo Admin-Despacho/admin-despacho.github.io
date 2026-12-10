@@ -676,7 +676,7 @@ const CalculationEngine = {
     }
     c.target = r2((c.mainDue || 0) + (row.hasShip ? (c.shipDue || 0) : 0));
     if (!ccRec) {
-      flag('error', 'REVISAR', 'El cliente no se encontró en Saldo Cuenta Corriente (o hay más de un cliente posible): no se puede controlar el tope de cobro.');
+      flag('error', 'CUENTA CORRIENTE NO IDENTIFICADA', 'El cliente no se encontró en Saldo Cuenta Corriente (o hay más de un cliente posible): no se puede controlar el tope de cobro.');
       return c;
     }
     if (ref.cuit && ccRec.cuit && ref.cuit !== ccRec.cuit) {
@@ -1987,7 +1987,7 @@ const RouteStore = {
 /* ---------------- Estado de fila ---------------- */
 // Problemas que nacen SOLO de que el informe no trae el saldo/comprobante del pedido (p. ej. todavía no estaba facturado al exportar).
 // Un importe manual válido, escrito por el operador, los resuelve. NO incluye financiación, NOC, envíos ni forma de pago.
-const SALDO_AUSENTE = new Set(['SALDO NO ENCONTRADO', 'SALDO NO INFORMADO — REVISAR', 'SIN COMPROBANTE EN INFORME', 'SIN COMPROBANTE / NO ENCONTRADO', 'SIN COMPROBANTE / NO FACTURADO']);
+const SALDO_AUSENTE = new Set(['CUENTA CORRIENTE NO IDENTIFICADA', 'SALDO NO ENCONTRADO', 'SALDO NO INFORMADO — REVISAR', 'SIN COMPROBANTE EN INFORME', 'SIN COMPROBANTE / NO ENCONTRADO', 'SIN COMPROBANTE / NO FACTURADO']);
 // Avisos con su propio flujo de resolución (no se "tildan"): asociación de envío, financiación, envío a confirmar, diferencia de envío
 const NO_ACK = new Set(['ENVÍO POR ASOCIAR', 'POSIBLE FINANCIACIÓN PROPIA · REVISAR', 'ENVÍO A CONFIRMAR', 'DIFERENCIA ENTRE COSTO DE ENVÍO Y SALDO COMPROBANTE · REVISAR']);
 // Avisos que se resuelven completando el dato (no tildando)
