@@ -194,9 +194,11 @@
       });
     }).catch(function () { say('No se pudo buscar la versión publicada: se conserva la versión guardada.'); return 'ERROR'; });
   };
-  window.OKD_BOOT_PANEL = function (reason) {
-    window.OKD_BOOT = window.OKD_BOOT === 'CARGANDO' ? 'ERROR' : window.OKD_BOOT;
-    if (document.getElementById('okdBootFail')) return;
+  window.OKD_BOOT_PANEL = function (reason, pending) {
+    if (!pending && window.OKD_BOOT === 'CARGANDO') window.OKD_BOOT = 'ERROR';
+    var existing = document.getElementById('okdBootFail');
+    if (existing && (pending || !existing.dataset.pending)) return;
+    if (existing) existing.remove();
     var d = document.createElement('div'); d.id = 'okdBootFail'; d.setAttribute('role', 'alert');
     d.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#010306;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;font:16px/1.4 Inter,Segoe UI,Arial,sans-serif';
     d.innerHTML = '<div style="max-width:420px;width:100%;background:#fff;color:#07151b;border-radius:16px;overflow:hidden;box-shadow:0 18px 44px rgba(0,0,0,.4)">' +
@@ -206,7 +208,17 @@
       '<small style="display:block;color:#667680;margin-top:6px">Detalle: ' + String(reason || 'sin respuesta').replace(/[<>&]/g, '').slice(0, 160) + '</small></div>' +
       '<div style="display:grid;gap:10px;padding:0 18px 18px"><button id="okdBootRetry" style="min-height:52px;border:0;border-radius:12px;background:#10d7e7;color:#07151b;font-weight:800;font-size:16px">REINTENTAR</button>' +
       '<button id="okdBootUpdate" style="min-height:52px;border:1px solid #c3d1d7;border-radius:12px;background:#fff;color:#07151b;font-weight:800;font-size:15px">ACTUALIZAR APLICACIÓN</button></div></div>';
+    if (pending) {
+      d.dataset.pending = '1';
+      d.firstElementChild.firstElementChild.textContent = 'LA APLICACIÓN SIGUE CARGANDO';
+    }
+    function sayPendingWhenReady() {
+      if (!d.dataset.pending || !d.isConnected) return;
+      if (window.OKD_BOOTED || waitingUser()) { d.remove(); return; }
+      setTimeout(sayPendingWhenReady, 250);
+    }
     document.body.appendChild(d);
+    if (pending) { say('Podés esperar. El aviso se cierra cuando el inicio termina.'); sayPendingWhenReady(); }
     document.getElementById('okdBootRetry').onclick = function () { location.reload(); };
     document.getElementById('okdBootUpdate').onclick = function () { window.OKD_UPDATE_APP(); };
   };
@@ -221,7 +233,7 @@
   (function watch(t0) { setTimeout(function () {
     if (window.OKD_BOOTED || document.getElementById('okdBootFail')) return;
     if (waitingUser()) { if (document.getElementById('pinGate')) window.OKD_BOOT = 'PIN'; return watch(Date.now()); }
-    if (Date.now() - t0 >= WAIT) { window.OKD_BOOT_FAIL('la carga superó ' + WAIT / 1000 + ' s'); return; }
+    if (Date.now() - t0 >= WAIT) { window.OKD_BOOT_PANEL('la carga superó ' + WAIT / 1000 + ' s', true); return; }
     watch(t0);
   }, 2000); })(Date.now());
   // archivo del programa (JS/CSS) que no se pudo cargar antes de arrancar → recuperación inmediata (el build quita onerror del script)
