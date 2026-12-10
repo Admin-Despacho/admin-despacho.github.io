@@ -2406,7 +2406,12 @@ const UI = {
       if (res.kind === 'pedidos' && window.OKD_INDEX_ORDER_INVOICES) {
         try { await window.OKD_INDEX_ORDER_INVOICES(f, res.records); }
         catch (error) {
-          alert('El informe quedó en este dispositivo. Falló el registro de las facturas por pedido en el servidor. Volvé a cargar el archivo para reintentar.');
+          const detail = String(error?.message || '');
+          const motivo = /FORBIDDEN|42501|permission denied/i.test(detail) ? 'Tu usuario no tiene permiso para registrar el índice de Pedidos.'
+            : /timeout|57014/i.test(detail) ? 'El servidor tardó demasiado en responder.'
+            : /fetch|network|conexión/i.test(detail) ? 'Se perdió la conexión con el servidor.'
+            : 'El servidor no confirmó el registro de las facturas por pedido.';
+          alert('El informe quedó en este dispositivo. ' + motivo + ' Volvé a cargar el archivo para reintentar.');
         }
       }
       if (res.kind === 'pedidos') window.OKD_SYNC_RECEIPT_ITEMS?.(res.records).catch(e => console.warn('Vinculación de comprobantes:', e.message));
