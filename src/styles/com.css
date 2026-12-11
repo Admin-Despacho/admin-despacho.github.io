@@ -218,3 +218,15 @@
 .com-app .kpi-ref-list li{background:#fff;border:1px solid #d6e2e6;border-radius:8px;padding:9px 11px;font-size:13px;display:grid;gap:1px;min-width:0;overflow-wrap:anywhere}
 .com-app .kpi-ref-list li span{color:#3c5761}
 @media (max-width:420px){.com-app .kpi-ref{padding:12px}.com-app .kpi-ref-cell{padding:8px}.com-app .kpi-ref-cell b{font-size:clamp(15px,4.6vw,20px)}}
+/* PRE-APROBACIONES E-CHEQ (sin gráficos ni animaciones; filas legibles en celular) */
+.com-app .pa-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}.com-app .pa-bar .input{flex:1 1 280px}
+.com-app .pa-list{display:grid;gap:8px}
+.com-app .pa-row{display:grid;grid-template-columns:minmax(180px,1.4fr) minmax(200px,1.6fr) 70px 110px minmax(120px,auto) auto;gap:12px;align-items:center;border:1px solid var(--line);border-left-width:5px;border-radius:12px;padding:11px 13px;background:#fff}
+.com-app .pa-row small{display:block;color:var(--mut);font-size:11px}.com-app .pa-row .label{display:block}.com-app .pa-cli b{font-size:13px}
+.com-app .pa-row.pa-ok{border-left-color:#00875A}.com-app .pa-row.pa-warn{border-left-color:#C46A00}.com-app .pa-row.pa-bad{border-left-color:#C8102E}
+.com-app .pa-num b{font-size:15px}.com-app .pa-act{display:flex;gap:6px;flex-wrap:wrap}.com-app .pa-act .btn{min-height:34px;padding:7px 10px}
+.com-app .pill.pa-pill{font-size:11px;padding:6px 10px;border-width:1px}.com-app .pill.pa-ok{background:#DDF6EA;color:#00573A;border-color:#00875A}
+.com-app .pill.pa-warn{background:#FFEBDA;color:#8A3B00;border-color:#C46A00}.com-app .pill.pa-bad{background:#FDE5E9;color:#9B1028;border-color:#C8102E}
+.com-app .pa-box .pill{flex:0 0 auto}.com-app .pa-box-bad{background:#FDE5E9;border-color:#F3B7C2;color:#7A0C20}
+.com-app .pa-modal{max-width:760px}
+@media(max-width:950px){.com-app .pa-row{grid-template-columns:1fr 1fr}.com-app .pa-cli,.com-app .pa-ante{grid-column:1/-1}.com-app .pa-st{grid-column:1/-1}.com-app .pa-act{grid-column:1/-1}}
