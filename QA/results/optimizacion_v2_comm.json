@@ -1,0 +1,50 @@
+{
+ "R": [
+  [
+   "V2-01 con 12 aplicada y opt_cron_comm APAGADO: mismas invocaciones de comm-dispatcher que hoy (1.440 del tick + 288 del cron de 5 min)",
+   "PASS",
+   "{\"antes\":1728,\"apagado\":1728}"
+  ],
+  [
+   "V2-02 día sin trabajo: comm-dispatcher 1.728 → 288 (barrido cada 5 min; el cron que recibía 401 ya no se invoca)",
+   "PASS",
+   "{\"antes\":1728,\"despues\":288}"
+  ],
+  [
+   "V2-03 con trabajo se invoca en el MISMO minuto: decisión comercial, comunicado a su hora, informe al pasar el corte, lote esperando PDF, destinatario pendiente; reintento con espera, recién al vencer; sin trabajo, no",
+   "PASS",
+   "{\"decision\":1,\"decision_reintento_espera\":0,\"decision_reintento_vence\":1,\"decision_agotada\":0,\"comunicado_hora\":1,\"comunicado_otra_hora\":0,\"informe_corte\":1,\"informe_antes_corte\":0,\"informe_esperando_pdf\":1,\"informe_destinatario\":1,\"informe_enviado\":0}"
+  ],
+  [
+   "V2-04 domingo y feriado nacional: pasado el corte NO se invoca por el informe (se respeta la exclusión vigente)",
+   "PASS",
+   "{\"domingo\":0,\"feriado\":0}"
+  ],
+  [
+   "V2-05 interruptor apagado: el cron de 5 min ejecuta su comando ORIGINAL (misma llamada)",
+   "PASS",
+   "{\"llamadas\":1}"
+  ],
+  [
+   "V2-06 reversión: comm_smtp_tick (de 11) y el cron de 5 min IDÉNTICOS; sin funciones de 12",
+   "PASS",
+   "{\"antes\":\"4f3b32471735c6168b99f1cfdf5500c8\",\"revertida\":\"4f3b32471735c6168b99f1cfdf5500c8\"}"
+  ]
+ ],
+ "antes": 1728,
+ "apagado": 1728,
+ "despues": 288,
+ "latencia": {
+  "decision": 1,
+  "decision_reintento_espera": 0,
+  "decision_reintento_vence": 1,
+  "decision_agotada": 0,
+  "comunicado_hora": 1,
+  "comunicado_otra_hora": 0,
+  "informe_corte": 1,
+  "informe_antes_corte": 0,
+  "informe_esperando_pdf": 1,
+  "informe_destinatario": 1,
+  "informe_enviado": 0
+ }
+}

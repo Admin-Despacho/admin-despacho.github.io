@@ -10,7 +10,9 @@ import * as logoModule from '../_shared/ok-accesorios-logo.js';
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const must = <T>(r: { data: T; error: any }) => { if (r.error) throw new Error(r.error.message); return r.data; };
 const store = {
-  async listJobs(f: any) { let q = admin.from('approval_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); return must(await q) as any[]; },
+  // 11/12/2026: el envío AUTOMÁTICO deja de reintentar un correo con 10 intentos fallidos (antes: cada minuto, sin límite; hubo 30.414 intentos de una
+  // dirección inválida). Queda en ERROR, visible, y el reintento MANUAL por id (Configuración → reintentar) lo vuelve a intentar igual que antes.
+  async listJobs(f: any) { let q = admin.from('approval_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); else q = q.lt('retry_count', 10); return must(await q) as any[]; },
   async routeFor(j: any) {
     const r = must(await admin.from('routes').select('*, route_stops(*)').eq('id', j.route_id).single()) as any;
     const q = must(await admin.from('route_approval_requests').select('review_note').eq('route_id', j.route_id).eq('route_version', j.route_version).maybeSingle()) as any;
@@ -20,7 +22,7 @@ const store = {
   async updateJob(id: string, patch: any) { must(await admin.from('approval_email_jobs').update(patch).eq('id', id)); }
 };
 const customerStore = {
-  async listJobs(f: any) { let q = admin.from('customer_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); return must(await q) as any[]; },
+  async listJobs(f: any) { let q = admin.from('customer_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); else q = q.lt('retry_count', 10); return must(await q) as any[]; },
   async stopFor(j: any) { return must(await admin.from('route_stops').select('client_name, order_numbers, address, bultos, routes!route_id(carrier_id, number)').eq('id', j.stop_id).single()); },
   // RC4.1: el Recibido Conforme se arma SIEMPRE desde el comprobante guardado (nunca se regenera ni se duplica)
   async receiptFor(j: any) { return must(await admin.from('delivery_receipts').select('receipt_number, snapshot').eq('stop_id', j.stop_id).single()); },

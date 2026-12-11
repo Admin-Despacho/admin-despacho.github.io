@@ -22,7 +22,9 @@ const api = o => new SupabaseApi('http://x', 'k', fakeSb(o));
 describe('Permisos ONLINE desde el servidor', () => {
   it('ON-01 Operario con permisos individuales de vehículos: me() trae los permisos efectivos y habilitan las acciones', async () => {
     const sb = fakeSb({ profile: OPER, perms: ['routes.create', ...VEH] }), me = await new SupabaseApi('http://x', 'k', sb).me();
-    expect(sb.calls).toEqual([['user_effective_permissions', { p_user: UID }]]);
+    // 11/12/2026: me() intenta primero la consulta unificada okd_my_session; este servidor simulado NO la tiene → se usan los permisos de
+    // user_effective_permissions del servidor, como siempre (la llamada extra es la única diferencia)
+    expect(sb.calls).toEqual([['okd_my_session', undefined], ['user_effective_permissions', { p_user: UID }]]);
     expect(me.effective_permissions).toEqual(['routes.create', ...VEH]);
     for (const p of VEH) expect(hasPerm(me, p)).toBe(true);
     expect(me.permission_overrides).toBeUndefined();   // no depende de permission_overrides en el cliente
@@ -49,5 +51,31 @@ describe('Permisos ONLINE desde el servidor', () => {
     let list = ['routes.create', 'vehicles.manage']; const a = new SupabaseApi('http://x', 'k', fakeSb({ profile: OPER, perms: () => ({ data: list.slice(), error: null }) }));
     expect(hasPerm(await a.me(), 'vehicles.manage')).toBe(true);
     list = ['routes.create']; expect(hasPerm(await a.me(), 'vehicles.manage')).toBe(false);
+  });
+});
+
+describe('Sesión en UNA consulta (okd_my_session · optimización 11/12/2026)', () => {
+  const bundleSb = (data, err = null) => { const calls = []; return { calls,
+    auth: { getSession: async () => ({ data: { session: { user: { id: UID }, access_token: 'x.' + Buffer.from(JSON.stringify({ iat: Math.floor(Date.now() / 1000) - 60 })).toString('base64') + '.y' } } }), signOut: async () => ({}) },
+    from: t => { calls.push(['from', t]); throw new Error('no debería consultar ' + t); },
+    rpc: async (fn, args) => { calls.push([fn, args]); return fn === 'okd_my_session' ? { data, error: err } : { data: null, error: { code: 'PGRST202', message: 'no existe' } }; } }; };
+  it('OPT-01 con la función en el servidor: perfil, transportistas y permisos EFECTIVOS en una sola consulta (mismos datos)', async () => {
+    const sb = bundleSb({ profile: OPER, carriers: ['c1'], permissions: ['routes.create', ...VEH], opt: { front_poll: true } });
+    const me = await new SupabaseApi('http://x', 'k', sb).me();
+    expect(sb.calls).toEqual([['okd_my_session', undefined]]);
+    expect(me.effective_permissions).toEqual(['routes.create', ...VEH]); expect(me.carriers).toEqual(['c1']);
+    for (const p of VEH) expect(hasPerm(me, p)).toBe(true);
+    expect(hasPerm(me, 'routes.publish')).toBe(false);
+  });
+  it('OPT-02 sesiones cerradas por Administración: también por la consulta unificada se cierra la sesión', async () => {
+    const sb = bundleSb({ profile: { ...OPER, sessions_revoked_at: new Date().toISOString() }, carriers: [], permissions: ['routes.create'] });
+    expect(await new SupabaseApi('http://x', 'k', sb).me()).toBeNull();
+  });
+  it('OPT-03 servidor SIN la función (PGRST202): camino de siempre y no se vuelve a intentar en la siguiente consulta', async () => {
+    const sb = fakeSb({ profile: OPER, perms: ['routes.create'] }); const a = new SupabaseApi('http://x', 'k', sb);
+    sb.rpc = (orig => async (fn, args) => fn === 'okd_my_session' ? (sb.calls.push([fn, args]), { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }) : orig(fn, args))(sb.rpc);
+    await a.me(); await a.me();
+    expect(sb.calls.filter(c => c[0] === 'okd_my_session').length).toBe(1);
+    expect(sb.calls.filter(c => c[0] === 'user_effective_permissions').length).toBe(2);
   });
 });

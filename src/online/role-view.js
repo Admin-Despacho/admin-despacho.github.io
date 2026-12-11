@@ -124,7 +124,9 @@ export function watchRevocation(api, getMe, setMe) {
         (n ? '\n\nQuedan ' + n + ' cambio(s) de tus rutas guardados en este equipo SIN sincronizar: no se borraron. Consultá con el administrador.' : ''));
     } finally { busy = false; }
   };
-  setInterval(check, window.OKD_REVOKE_CHECK_MS || 30000);
+  // 11/12/2026 · optimización (opt_front_poll): con la pestaña oculta no se consulta; al volver (visibilitychange/focus) se verifica en el acto.
+  // La revocación la aplica igual el SERVIDOR en cada operación: una pestaña oculta no puede operar con permisos revocados.
+  setInterval(() => { if (window.OKD_OPT && window.OKD_OPT.front_poll && document.hidden) return; check(); }, window.OKD_REVOKE_CHECK_MS || 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
   window.addEventListener('focus', check); window.addEventListener('online', check);
 }

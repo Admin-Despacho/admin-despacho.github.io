@@ -28,14 +28,20 @@ export function installComIngest(api, { log = () => {}, storage = ingestStorage 
     }
     await storage.del(job.hash); log('ok', job.kind, job.file);
   }
-  async function flush() {
+  // 11/12/2026 · estabilidad (interruptor opt_front_poll): una carga que falló se reintenta con espera creciente (30 s, 1, 2, 4, 8 min… máx. 15 min)
+  // en lugar de reenviar el archivo completo cada 30 s desde cada pestaña. Una carga NUEVA del operario se intenta en el acto; el orden se respeta
+  // (mientras la primera espera, las siguientes no se adelantan).
+  const opt = () => typeof window !== 'undefined' && window.OKD_OPT && window.OKD_OPT.front_poll;
+  async function flush(force) {
     if (running) { again = true; return; } running = true;
     try { do { again = false;
       for (const h of await storage.keys()) {
         const job = await storage.get(h); if (!job) continue;
+        if (opt() && !force && job.nextAt && Date.now() < job.nextAt) break;   // en espera: tampoco se adelantan las siguientes
         try { await runJob(job); }
         catch (e) {
           const msg = String(e?.message || e); job.lastError = msg; job.attempts = (job.attempts || 0) + 1;
+          job.nextAt = Date.now() + Math.min(30000 * Math.pow(2, Math.max(0, job.attempts - 1)), 900000);
           await storage.put(job); log('pendiente', job.kind, msg);
           if (/OWNER_REVIEW_REQUIRED/.test(msg)) continue;
           try { await api.comIngestError(job.kind, { hash: job.hash, file_name: job.file, loaded_at: job.loadedAt }, msg); } catch (_) {}
@@ -44,9 +50,9 @@ export function installComIngest(api, { log = () => {}, storage = ingestStorage 
       }
     } while (again); } finally { running = false; }
   }
-  async function ingest(kind, payload) { await capture(kind, payload, false); await flush(); }
+  async function ingest(kind, payload) { await capture(kind, payload, false); await flush(true); }
   if (typeof window !== 'undefined') {
-    window.addEventListener('okd-com-captured', () => { flush().catch(e => log('pendiente', '', String(e))); });
+    window.addEventListener('okd-com-captured', () => { flush(true).catch(e => log('pendiente', '', String(e))); });
     window.addEventListener('online', () => { flush().catch(e => log('pendiente', '', String(e))); });
     setTimeout(() => { flush().catch(e => log('pendiente', '', String(e))); }, 3000);
     setInterval(() => { if(navigator.onLine)flush().catch(e=>log('pendiente','',String(e))); },30000);

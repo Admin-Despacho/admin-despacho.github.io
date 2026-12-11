@@ -7,6 +7,14 @@ import { createClient } from '@supabase/supabase-js';
 const isSamePassword = e => !!e && (e.code === 'same_password' || /should be different from the old password/i.test(String(e.message || '')));
 const jwtIat = token => { try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).iat || 0; } catch (e) { return 0; } };
 
+// V2 · tráfico de salida (opt_front_egress, interruptor del servidor vía okd_my_session): la lista de hojas del chofer y del visor
+// se pide SIN sheet_snapshot (≈127 kB por hoja: modelos de PDF/Excel/pantalla que esa pantalla no usa; el detalle de hoja de
+// Administración —routeDetail— sigue trayéndolo completo). Interruptor apagado: la misma consulta de siempre ('*').
+export const ROUTE_LIST_COLS = 'id, number, carrier_id, responsable_id, status, created_by, created_at, operational_status, approval_status, version, completed_at, completed_by, '
+  + 'has_driver_modifications, modification_count, sheet_key, published_at, published_by, notified_at, viewed_at, started_at, started_by, final_summary, vehicle_id, km_start, km_end, '
+  + 'vehicle_plate, vehicle_name, km_started_at, km_ended_at, dispatch_mode, dispatched_at, dispatched_by, depot_arrived_at, depot_location, depot_location_key, start_location, '
+  + 'start_location_key, customer_receipt_v1';
+export function routeListCols() { return (typeof window !== 'undefined' && window.OKD_OPT && window.OKD_OPT.front_egress) ? ROUTE_LIST_COLS : '*'; }
 export class SupabaseApi {
   // sb: cliente inyectable (las pruebas usan uno simulado)
   constructor(url, anonKey, sb) {
@@ -104,7 +112,9 @@ export class SupabaseApi {
   }
   async myModules() { return this._rpc('my_modules', {}); }
   async viewerRoutes() {
-    const { data, error } = await this.sb.from('routes').select('*, carriers(name), route_stops(*)').order('published_at', { ascending: false }).limit(200);
+    const q = cols => this.sb.from('routes').select(cols + ', carriers(name), route_stops(*)').order('published_at', { ascending: false }).limit(200);
+    let { data, error } = await q(routeListCols());
+    if (error && routeListCols() !== '*') ({ data, error } = await q('*'));   // V2: ante una columna inexistente, la consulta de siempre
     if (error) throw this._rpcErr(error);
     return (data || []).map(x => ({ ...x, carrier_name: x.carriers && x.carriers.name, stops: (x.route_stops || []).sort((a, b) => a.seq - b.seq) }));
   }
@@ -134,6 +144,18 @@ export class SupabaseApi {
   }
   async me() {
     const s = await this.getSession(); if (!s) return null;
+    // 11/12/2026 · optimización: perfil + transportistas + permisos efectivos en UNA consulta (okd_my_session, mismas reglas del servidor).
+    // Si la función todavía no existe en el servidor (o falla), se usan las 3 consultas de siempre: el resultado es idéntico.
+    if (this._sessionRpc !== false) {
+      let r; try { r = await this.sb.rpc('okd_my_session'); } catch (e) { r = { error: { message: String((e && e.message) || e) } }; this._sessionRpc = false; }
+      if (!r.error && r.data && Array.isArray(r.data.permissions)) {
+        const p = r.data.profile; if (!p) return null;
+        if (typeof window !== 'undefined') window.OKD_OPT = Object.assign({}, r.data.opt || {});
+        if (p.sessions_revoked_at && s.iat && s.iat * 1000 < Date.parse(p.sessions_revoked_at)) { this.revokedNotice = true; try { sessionStorage.setItem('okd_revoked', '1'); } catch (e) { } await this.signOut(); return null; }
+        return { ...p, carriers: (r.data.carriers || []).slice(), effective_permissions: r.data.permissions.slice() };
+      }
+      if (r.error && (r.error.code === 'PGRST202' || /okd_my_session/.test(r.error.message || ''))) this._sessionRpc = false;   // servidor sin la función: no se vuelve a probar
+    }
     const { data: p, error: pe } = await this.sb.from('profiles').select('*').eq('id', s.userId).maybeSingle();
     // 10/12/2026: sin respuesta del servidor NO es «usuario inexistente»: se informa el motivo con REINTENTAR (no se vuelve al login en silencio)
     if (pe) throw Object.assign(new Error('No se pudo cargar tu perfil (' + (pe.message || 'sin respuesta del servidor') + ').'), { code: 'PERMISSIONS_UNAVAILABLE' });
@@ -200,7 +222,8 @@ export class SupabaseApi {
   async routeStatus(id) { const { data } = await this.sb.from('routes').select('id, number, operational_status, dispatch_mode, dispatched_at, published_at, notified_at, viewed_at, started_at, completed_at').eq('id', id).maybeSingle(); return data; }
   async myRoutes() {
     const s = await this.getSession(); if (!s) throw Object.assign(new Error('Sesión inválida.'), { code: 'NO_AUTH' });
-    let r; try { r = await this.sb.from('routes').select('*, carriers(name, kind, report_group), route_stops(*)').eq('responsable_id', s.userId).order('published_at', { ascending: false }); } catch (e) { throw Object.assign(new Error('Sin conexión'), { code: 'OFFLINE' }); }
+    const q = cols => this.sb.from('routes').select(cols + ', carriers(name, kind, report_group), route_stops(*)').eq('responsable_id', s.userId).order('published_at', { ascending: false });
+    let r; try { r = await q(routeListCols()); if (r.error && routeListCols() !== '*') r = await q('*'); } catch (e) { throw Object.assign(new Error('Sin conexión'), { code: 'OFFLINE' }); }
     if (r.error) throw this._rpcErr(r.error);
     return (r.data || []).map(x => ({ ...x, carrier_name: x.carriers && x.carriers.name, carrier_kind: x.carriers && x.carriers.kind, carrier_report_group: x.carriers && x.carriers.report_group, stops: (x.route_stops || []).sort((a, b) => a.seq - b.seq) }));
   }
@@ -295,10 +318,21 @@ export class SupabaseApi {
   async myNotifications() { const { data } = await this.sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(50); return data || []; }
   // En vivo: Supabase Realtime sobre hojas y notificaciones + sondeo de respaldo (si Realtime falla, igual aparece al reconectar)
   subscribe(cb, onStatus) {
-    const ch = this.sb.channel('okd-live').on('postgres_changes', { event: '*', schema: 'public', table: 'routes' }, () => cb())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => cb()).subscribe(st => onStatus && onStatus(st));
-    const t = setInterval(() => cb(), 20000);
-    return () => { clearInterval(t); this.sb.removeChannel(ch); };
+    // 11/12/2026 · optimización (interruptor opt_front_poll del servidor): el sondeo de respaldo de 20 s solo hace falta si Realtime NO está conectado.
+    // Con Realtime conectado se mantiene un respaldo cada 120 s; con la pestaña oculta no se consulta y al volver se actualiza en el acto.
+    let rt = '', last = Date.now(), missed = false;
+    const run = () => { last = Date.now(); missed = false; cb(); };
+    const ch = this.sb.channel('okd-live').on('postgres_changes', { event: '*', schema: 'public', table: 'routes' }, () => run())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => run()).subscribe(st => { rt = st; onStatus && onStatus(st); });
+    const t = setInterval(() => {
+      if (!(typeof window !== 'undefined' && window.OKD_OPT && window.OKD_OPT.front_poll)) return run();
+      if (typeof document !== 'undefined' && document.hidden) { missed = true; return; }
+      if (rt === 'SUBSCRIBED' && Date.now() - last < 120000) return;
+      run();
+    }, 20000);
+    const vis = () => { if (!document.hidden && missed) run(); };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', vis);
+    return () => { clearInterval(t); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', vis); this.sb.removeChannel(ch); };
   }
   async shippingConfirm(p) {
     const { data, error } = await this.sb.rpc('confirm_shipping_amount', { p: p });
