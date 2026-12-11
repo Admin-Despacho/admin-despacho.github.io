@@ -1,7 +1,7 @@
 // AUTORIZACIONES COMERCIALES · API. En línea: funciones del servidor (validan TODO). Demo: las MISMAS reglas sobre el almacenamiento local.
 import { hasPerm } from '../../supabase/functions/_shared/rules.js';
 import { computeSchedule, arDate, addDays as schedAddDays } from './com-schedule.js';
-import { estadoPre } from './echeq-preaprob.js';
+import { estadoPre, estadoV2, soloDigitos, cuitAprobado, MOTIVO as PA_MOTIVO } from './echeq-preaprob.js';
 
 export const SupabaseCom = {
   comMailSettings() { return this._rpc('com_mail_settings_get', {}); },
@@ -63,6 +63,11 @@ export const SupabaseCom = {
   comEcheqAssign(name, clientId) { return this._rpc('com_echeq_assign', { p_name: name, p_client: clientId }); },
   comEcheqHistory(offset, limit) { return this._rpc('com_echeq_history', { p_offset: offset || 0, p_limit: limit || 25 }); },
   comEcheqUse(clientId, orderRef, terms, opId) { return this._rpc('com_echeq_use', { p_client: clientId, p_order_ref: orderRef, p_terms: terms, p_op_id: opId }); },
+  // V2: ficha (solo al desplegarla), margen global y CUIT emisores aprobados (Administración)
+  comEcheqDetail(clientId) { return this._rpc('com_echeq_detail', { p_client: clientId }); },
+  comEcheqSetMargin(pct) { return this._rpc('com_echeq_set_margin', { p_pct: pct }); },
+  comEcheqLink(clientId, otherCode, link, note) { return this._rpc('com_echeq_link', { p_client: clientId, p_other_code: otherCode, p_link: !!link, p_note: note || null }); },
+  comEcheqIssuerSet(clientId, cuit, approve, note) { return this._rpc('com_echeq_issuer_set', { p_client: clientId, p_cuit: cuit, p_approve: !!approve, p_note: note || null }); },
   comApprovers() { return this._rpc('com_approvers', {}); },
   comDispatchStats(from, to) { return this._rpc('com_dispatch_stats', { p_from: from, p_to: to }); }
 };
@@ -682,19 +687,32 @@ export const DemoCom = {
   // ---------- PRE-APROBACIONES E-CHEQ (= servidor 20261211_preaprobaciones_echeq: mismas reglas sobre el almacenamiento local) ----------
   _pa(c) { c = c || this._com(); c.pa = c.pa || { receipts: [], susp: {}, uses: [], aliases: {}, log: [], imports: 0 }; return c.pa; },
   _paView(me) { return this._comAdmin(me) || hasPerm(me, 'com.request') || hasPerm(me, 'com.track'); },
-  _paItem(cl, adm, c) { c = c || this._com(); const pa = this._pa(c), hoy = arDate();
-    const cb = pa.receipts.filter(r => r.client_id === cl.id).map(r => r.receipt_date).sort().pop() || null;
-    const ap = (c.requests || []).filter(r => r.client_id === cl.id && r.kind === 'ECHEQ' && ['APROBADA', 'APROBADA_MOD'].includes(r.status) && r.decided_at).sort((a, b) => a.decided_at < b.decided_at ? 1 : -1)[0];
-    const sp = pa.susp[cl.id], e = estadoPre({ cianbox: cb, app: ap ? arDay(ap.decided_at) : null, suspendida: !!(sp && sp.suspended) }, hoy);
-    return { id: cl.id, erp_id: cl.erp_id, razon_social: cl.razon_social, nombre: cl.nombre, cuit: cl.cuit, ...e, cb_date: cb, ap_date: ap ? arDay(ap.decided_at) : null, ap_number: ap ? ap.number : null,
-      ap_by: ap ? this._comName(ap.decided_by) : null, ...(adm ? { susp_reason: sp && sp.suspended ? sp.reason : null, susp_at: sp && sp.suspended ? sp.at : null } : {}) }; },
+  _paCfg(c) { c.settings = c.settings || {}; if (c.settings.echeq_margin_pct == null) c.settings.echeq_margin_pct = 20; if (!c.settings.echeq_v2_cutover) c.settings.echeq_v2_cutover = arDate(); return c.settings; },
+  _paGroup(id, pa) { return [id, ...(pa.links || []).filter(l => l.a === id || l.b === id).map(l => l.a === id ? l.b : l.a)]; },
+  _paAprob(cl, pa, c) { const ids = this._paGroup(cl.id, pa), cls = ids.map(i => c.clients.find(x => x.id === i)).filter(Boolean), out = [];
+    cls.forEach(g => { const k = soloDigitos(g.cuit) || (g.doc_type === 'CUIT' ? soloDigitos(g.doc_number) : ''); if (k) out.push({ cuit: k, origen: g.id === cl.id ? 'CLIENTE' : 'CUENTA_VINCULADA', cuenta: g.razon_social });
+      if (g.doc_type === 'DNI' && g.doc_number) out.push({ dni: soloDigitos(g.doc_number).padStart(8, '0'), origen: g.id === cl.id ? 'DNI' : 'DNI_VINCULADA', cuenta: g.razon_social }); });
+    (pa.issuers || []).filter(x => ids.includes(x.client_id)).forEach(e => out.push({ cuit: e.cuit, origen: 'ADMINISTRACION', nota: e.note, fecha: e.at, cuenta: (c.clients.find(x => x.id === e.client_id) || {}).razon_social }));
+    return out; },
+  _paCuits(cl, pa) { return [...new Set([soloDigitos(cl.cuit), cl.doc_type === 'CUIT' ? soloDigitos(cl.doc_number) : ''].filter(Boolean).concat((pa.issuers || []).filter(x => x.client_id === cl.id).map(x => x.cuit)))]; },
+  _paItem(cl, adm, c) { c = c || this._com(); const pa = this._pa(c), hoy = arDate(), cfg = this._paCfg(c);
+    const aps = (c.requests || []).filter(r => r.client_id === cl.id && r.kind === 'ECHEQ' && ['APROBADA', 'APROBADA_MOD'].includes(r.status) && r.decided_at).sort((a, b) => a.decided_at < b.decided_at ? -1 : 1);
+    const own = pa.receipts.filter(r => r.client_id === cl.id).map(r => ({ fecha: r.receipt_date, importe: r.amount, estado: r.estado })), grp = this._paGroup(cl.id, pa);
+    const rec = pa.receipts.filter(r => grp.includes(r.client_id)).map(r => ({ fecha: r.receipt_date, importe: r.amount, estado: r.estado, propio: r.client_id === cl.id }));
+    const sp = pa.susp[cl.id], e = estadoV2({ aprobaciones: aps.map(r => arDay(r.decided_at)), recibos: rec, propios: own, suspendida: !!(sp && sp.suspended), margen: cfg.echeq_margin_pct, corte: cfg.echeq_v2_cutover }, hoy);
+    const ini = e.start_date && e.start_origin === 'APP' ? aps.find(r => arDay(r.decided_at) === e.start_date) : null, last = aps[aps.length - 1];
+    return { id: cl.id, erp_id: cl.erp_id, razon_social: cl.razon_social, nombre: cl.nombre, cuit: cl.cuit, ...e, start_ref: ini ? ini.number : null,
+      cb_date: own.map(r => r.fecha).sort().pop() || null, ap_date: last ? arDay(last.decided_at) : null, ap_number: last ? last.number : null, ap_by: last ? this._comName(last.decided_by) : null,
+      ...(adm ? { susp_reason: sp && sp.suspended ? sp.reason : null, susp_at: sp && sp.suspended ? sp.at : null } : {}) }; },
   async comEcheqList(q, filter = 'TODOS', offset = 0, limit = 25) {
     const me = await this._comMe(); if (!this._paView(me)) throw E('FORBIDDEN'); const c = this._com(), adm = this._comAdmin(me), n = norm(q), d = digits(q), raw = String(q || '').trim();
     const L = c.clients.filter(x => x.status !== 'BAJA' && (!raw || x.erp_id === raw || (d.length >= 3 && ((x.doc_number || '').startsWith(d) || (x.cuit || '').startsWith(d))) || (n.length >= 2 && (x.search.startsWith(n) || x.search.includes(' ' + n)))))
       .map(x => this._paItem(x, adm, c)).filter(x => filter === 'TODOS' || x.status === filter)
-      .sort((a, b) => (a.last_date === null) - (b.last_date === null) || (a.last_date < b.last_date ? 1 : a.last_date > b.last_date ? -1 : 0) || a.razon_social.localeCompare(b.razon_social));
+      .map(x => ({ x, o: x.status === 'APROBADO' ? 0 : x.status === 'SUSPENDIDO' ? 1 : x.n_60 > 0 ? 2 : 3 }))
+      .sort((a, b) => a.o - b.o || (a.x.start_date === null) - (b.x.start_date === null) || (a.x.start_date < b.x.start_date ? 1 : a.x.start_date > b.x.start_date ? -1 : 0) || a.x.razon_social.localeCompare(b.x.razon_social)).map(z => z.x);
     const lim = Math.max(1, Math.min(limit || 25, 50));
-    return { total: L.length, offset, limit: lim, items: L.slice(offset, offset + lim), pendientes: adm ? new Set(this._pa(c).receipts.filter(r => !r.client_id).map(r => norm(r.client_name))).size : null };
+    const cfg = this._paCfg(c), hoy = arDate();
+    return { total: L.length, offset, limit: lim, margin_pct: cfg.echeq_margin_pct, cheq_max_days: cfg.cheq_max_days, ventana: { desde: schedAddDays(hoy, -59), hasta: hoy }, items: L.slice(offset, offset + lim), pendientes: adm ? new Set(this._pa(c).receipts.filter(r => !r.client_id).map(r => norm(r.client_name))).size : null };
   },
   async comEcheqStatus(clientId) { const me = await this._comMe(); if (!this._paView(me)) throw E('FORBIDDEN'); const c = this._com(), cl = c.clients.find(x => x.id === clientId); if (!cl) throw E('CLIENT_NOT_FOUND'); return this._paItem(cl, this._comAdmin(me), c); },
   async comEcheqImport(fileName, sha, rows, meta, confirm) {
@@ -704,16 +722,17 @@ export const DemoCom = {
     for (const r of rows || []) { const mot = !String(r.client_name || '').trim() ? 'SIN_CLIENTE' : !String(r.receipt_no || '').trim() ? 'SIN_RECIBO' : !r.receipt_date ? 'SIN_FECHA_RECIBO' : r.receipt_date > hoy ? 'FECHA_FUTURA' : null;
       if (mot) { desc.push({ fila: r.fila, motivo: mot }); continue; } const k = key(r); if (seen.has(k)) { dup++; continue; } seen.add(k);
       const nn = norm(r.client_name), cands = c.clients.filter(x => x.status !== 'BAJA' && norm(x.razon_social) === nn), cid = pa.aliases[nn] || (cands.length === 1 ? cands[0].id : null);
-      const ex = pa.receipts.some(x => x.row_key === k); if (ex) ya++; V.push({ ...r, k, nn, client_id: cid, ident: cid ? 'OK' : cands.length > 1 ? 'AMBIGUO' : 'SIN_COINCIDENCIA', existe: ex }); }
+      const exr = pa.receipts.find(x => x.row_key === k), ex = !!exr; if (ex) ya++; V.push({ ...r, k, nn, client_id: cid, ident: cid ? 'OK' : cands.length > 1 ? 'AMBIGUO' : 'SIN_COINCIDENCIA', existe: ex, cambiaEstado: !!(exr && r.estado && r.estado !== exr.estado) }); }
     const nuevos = {}; V.filter(x => x.client_id && !x.existe).forEach(x => { if (!nuevos[x.client_id] || x.receipt_date > nuevos[x.client_id]) nuevos[x.client_id] = x.receipt_date; });
     const prev = id => pa.receipts.filter(r => r.client_id === id).map(r => r.receipt_date).sort().pop() || null, ks = Object.keys(nuevos);
     const errs = {}; V.filter(x => !x.client_id).forEach(x => { errs[x.nn] = errs[x.nn] || { cliente: x.client_name, motivo: x.ident, filas: 0 }; errs[x.nn].filas++; });
     const res = { echeq_recibidos: (rows || []).length, validos: (rows || []).length - desc.length, descartados: desc.length, descartes: desc.slice(0, 50), duplicados_archivo: dup, ya_importados: ya,
       a_guardar: V.filter(x => !x.existe).length, clientes: new Set(V.map(x => x.client_id || 'N:' + x.nn)).size, clientes_identificados: new Set(V.filter(x => x.client_id).map(x => x.client_id)).size,
       nuevos_antecedentes: ks.filter(id => !prev(id)).length, antecedentes_actualizados: ks.filter(id => prev(id) && nuevos[id] > prev(id)).length,
-      sin_cambio_fecha_anterior: ks.filter(id => prev(id) && nuevos[id] <= prev(id)).length, errores_identificacion: Object.values(errs) };
+      sin_cambio_fecha_anterior: ks.filter(id => prev(id) && nuevos[id] <= prev(id)).length, estado_actualizado: V.filter(x => x.cambiaEstado).length, errores_identificacion: Object.values(errs) };
     if (!confirm) return { ...res, vista_previa: true };
-    const imp = ++pa.imports; V.filter(x => !x.existe).forEach(x => pa.receipts.push({ row_key: x.k, client_id: x.client_id, client_name: x.client_name, receipt_no: x.receipt_no, receipt_date: x.receipt_date, cheque_no: x.cheque_no, bank: x.bank, amount: x.amount, import_id: imp, at: new Date().toISOString() }));
+    const imp = ++pa.imports; V.filter(x => !x.existe).forEach(x => pa.receipts.push({ row_key: x.k, client_id: x.client_id, client_name: x.client_name, receipt_no: x.receipt_no, receipt_date: x.receipt_date, cheque_no: x.cheque_no, bank: x.bank, amount: x.amount, estado: x.estado || null, import_id: imp, at: new Date().toISOString() }));
+    V.filter(x => x.cambiaEstado).forEach(x => { const r = pa.receipts.find(y => y.row_key === x.k); if (r) r.estado = x.estado; });
     pa.log.unshift({ fecha: new Date().toISOString(), accion: 'ECHEQ_IMPORTACION', usuario: this._comName(me.id), cliente: null, detalle: { archivo: fileName, ...res, descartes: undefined, errores_identificacion: undefined } });
     this._save(); return { ...res, vista_previa: false, import_id: imp };
   },
@@ -738,7 +757,37 @@ export const DemoCom = {
   async comEcheqUse(clientId, orderRef, terms, opId) { const me = await this._comMe(); if (!hasPerm(me, 'com.request')) throw E('FORBIDDEN', 'solo Comercial registra el uso de una pre-aprobación'); const c = this._com(), pa = this._pa(c);
     if (opId) { const u = pa.uses.find(x => x.op_id === opId); if (u) { if (u.used_by !== me.id || u.client_id !== clientId) throw E('OP_ID_REUSED'); return { id: u.id, valid_until: u.valid_until, repeated: true }; } }
     const cl = c.clients.find(x => x.id === clientId); if (!cl) throw E('CLIENT_NOT_FOUND', 'CLIENTE NO ENCONTRADO'); if (cl.status !== 'ACTIVO') throw E('CLIENT_IN_REVIEW', 'el cliente está pendiente de revisión');
-    const st = this._paItem(cl, false, c); if (st.status !== 'APROBADO') throw E('PREAPROBACION_NO_VIGENTE', (st.status === 'SUSPENDIDO' ? 'pre-aprobación SUSPENDIDA por Administración' : 'sin antecedente en los últimos 60 días') + ' · enviá la solicitud de autorización');
-    const t = this._comTerms('ECHEQ', terms, cl, arDate()), u = { id: pa.uses.length + 1, client_id: clientId, used_by: me.id, used_at: new Date().toISOString(), order_ref: String(orderRef || '').trim().slice(0, 60) || null, terms: t, antecedent_date: st.last_date, antecedent_origin: st.origin, valid_until: st.valid_until, op_id: opId || null };
+    const st = this._paItem(cl, false, c); if (st.status !== 'APROBADO') throw E('PREAPROBACION_NO_VIGENTE', (st.motivo === 'VENCIDO' ? 'la pre-aprobación venció el ' + st.valid_until.split('-').reverse().join('/') : (PA_MOTIVO[st.motivo] || 'sin autorización vigente').toLowerCase()) + ' · enviá la solicitud de autorización');
+    const cuit = soloDigitos(terms && terms.issuer_cuit); if (!cuit) throw E('ISSUER_REQUIRED', 'ingresá el CUIT del emisor del E-CHEQ');
+    if (!cuitAprobado(cuit, this._paAprob(cl, pa, c))) throw E('ISSUER_NOT_APPROVED', 'el CUIT ' + cuit + ' no está aprobado para este cliente (E-CHEQ de tercero) · enviá la solicitud de autorización');
+    const a = Math.round(+terms.amount * 100) / 100; if (a > st.max_allowed) throw E('OVER_LIMIT', 'el importe supera el máximo permitido · enviá la solicitud de autorización');
+    const t = this._comTerms('ECHEQ', terms, cl, arDate()), u = { id: pa.uses.length + 1, client_id: clientId, used_by: me.id, used_at: new Date().toISOString(), order_ref: String(orderRef || '').trim().slice(0, 60) || null, terms: t, antecedent_date: st.start_date, antecedent_origin: st.start_origin, valid_until: st.valid_until, op_id: opId || null, issuer_cuit: cuit, avg_60: st.avg_60, max_allowed: st.max_allowed, margin_pct: st.margin_pct };
     pa.uses.push(u); this._save(); return { id: u.id, valid_until: u.valid_until, antecedent_date: u.antecedent_date, terms: t, repeated: false }; },
+  async comEcheqDetail(clientId) { const me = await this._comMe(); if (!this._paView(me)) throw E('FORBIDDEN'); const c = this._com(), pa = this._pa(c), cl = c.clients.find(x => x.id === clientId); if (!cl) throw E('CLIENT_NOT_FOUND');
+    const it = this._paItem(cl, this._comAdmin(me), c), hoy = arDate(), desde = schedAddDays(hoy, -59);
+    const grp = this._paGroup(clientId, pa);
+    return { ...it, vinculadas: grp.filter(i => i !== clientId).map(i => c.clients.find(x => x.id === i)).filter(Boolean).map(x => ({ id: x.id, erp_id: x.erp_id, razon_social: x.razon_social, cuit: x.cuit })),
+      valores: pa.receipts.filter(r => grp.includes(r.client_id) && r.receipt_date >= desde && r.receipt_date <= hoy).sort((a, b) => a.receipt_date < b.receipt_date ? 1 : -1)
+        .map(r => ({ fecha: r.receipt_date, importe: r.amount, recibo: r.receipt_no, banco: r.bank, cheque: r.cheque_no, estado: r.estado || null, cuenta_cliente: r.client_id !== clientId ? (c.clients.find(x => x.id === r.client_id) || {}).razon_social : null, cuenta: +r.amount > 0 && !/(RECHAZ|ANULAD|DEVUELT|REPUDI)/i.test(r.estado || '') })),
+      autorizaciones_periodo: it.start_date ? (c.requests || []).filter(r => r.client_id === clientId && r.kind === 'ECHEQ' && ['APROBADA', 'APROBADA_MOD'].includes(r.status) && r.decided_at && arDay(r.decided_at) >= it.start_date && arDay(r.decided_at) <= it.valid_until)
+        .map(r => ({ numero: r.number, fecha: arDay(r.decided_at), inicia: arDay(r.decided_at) === it.start_date })) : [],
+      cuits_aprobados: this._paAprob(cl, pa, c) }; },
+  async comEcheqSetMargin(pct) { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo el Administrador General configura el margen'); const n = Math.round(+pct * 100) / 100;
+    if (!isFinite(n) || n < 0 || n > 500) throw E('BAD_MARGIN', 'el margen debe estar entre 0 % y 500 %'); const c = this._com(), cfg = this._paCfg(c), antes = cfg.echeq_margin_pct;
+    if (antes === n) return { ok: true, repeated: true, margin_pct: n }; cfg.echeq_margin_pct = n;
+    this._pa(c).log.unshift({ fecha: new Date().toISOString(), accion: 'ECHEQ_MARGEN', usuario: this._comName(me.id), cliente: null, detalle: { margen: n }, antes: { margen: antes } }); this._save(); return { ok: true, repeated: false, margin_pct: n, anterior: antes }; },
+  async comEcheqIssuerSet(clientId, cuit, approve, note) { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo el Administrador General aprueba CUIT emisores'); const c = this._com(), pa = this._pa(c), cl = c.clients.find(x => x.id === clientId);
+    if (!cl) throw E('CLIENT_NOT_FOUND'); const k = soloDigitos(cuit); if (k.length !== 11 || !cuitOk(k)) throw E('BAD_ISSUER_CUIT', 'el CUIT del emisor no es válido'); pa.issuers = pa.issuers || [];
+    const ex = pa.issuers.find(x => x.client_id === clientId && x.cuit === k); let n = 0;
+    if (approve) { if (!String(note || '').trim()) throw E('NOTE_REQUIRED', 'indicá por qué se aprueba este CUIT'); if (!ex) { pa.issuers.push({ client_id: clientId, cuit: k, note: String(note).trim().slice(0, 300), at: new Date().toISOString(), by: me.id }); n = 1; } }
+    else if (ex) { pa.issuers = pa.issuers.filter(x => x !== ex); n = 1; }
+    if (n) pa.log.unshift({ fecha: new Date().toISOString(), accion: approve ? 'ECHEQ_CUIT_APROBADO' : 'ECHEQ_CUIT_QUITADO', usuario: this._comName(me.id), cliente: cl.razon_social, detalle: { cuit: k, motivo: String(note || '').trim() || null } });
+    this._save(); return { ok: true, repeated: !n }; },
+  async comEcheqLink(clientId, otherCode, link, note) { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo el Administrador General vincula cuentas'); const c = this._com(), pa = this._pa(c);
+    const o = c.clients.find(x => x.erp_id === String(otherCode || '').trim() && x.status !== 'BAJA'), cl = c.clients.find(x => x.id === clientId); if (!o || !cl) throw E('CLIENT_NOT_FOUND', 'no existe el cliente con código ' + otherCode);
+    if (o.id === clientId) throw E('BAD_LINK', 'no se puede vincular una cuenta consigo misma'); pa.links = pa.links || []; const [a, b] = [clientId, o.id].sort(), ex = pa.links.find(l => l.a === a && l.b === b); let n = 0;
+    if (link) { if (!String(note || '').trim()) throw E('NOTE_REQUIRED', 'indicá por qué se vinculan las cuentas'); if (!ex) { pa.links.push({ a, b, note: String(note).trim(), at: new Date().toISOString(), by: me.id }); n = 1; } }
+    else if (ex) { pa.links = pa.links.filter(l => l !== ex); n = 1; }
+    if (n) pa.log.unshift({ fecha: new Date().toISOString(), accion: link ? 'ECHEQ_CUENTAS_VINCULADAS' : 'ECHEQ_CUENTAS_DESVINCULADAS', usuario: this._comName(me.id), cliente: cl.razon_social, detalle: { otra_cuenta: o.razon_social, codigo: o.erp_id, motivo: String(note || '').trim() || null } });
+    this._save(); return { ok: true, repeated: !n, otra_cuenta: o.razon_social }; },
 };

@@ -230,3 +230,21 @@
 .com-app .pa-box .pill{flex:0 0 auto}.com-app .pa-box-bad{background:#FDE5E9;border-color:#F3B7C2;color:#7A0C20}
 .com-app .pa-modal{max-width:760px}
 @media(max-width:950px){.com-app .pa-row{grid-template-columns:1fr 1fr}.com-app .pa-cli,.com-app .pa-ante{grid-column:1/-1}.com-app .pa-st{grid-column:1/-1}.com-app .pa-act{grid-column:1/-1}}
+/* PRE-APROBACIONES E-CHEQ V2 · fichas plegadas, aviso amarillo, simulador */
+.com-app .pa-notice{background:#fff4ce;border:1px solid #f2cd63;border-left:5px solid #edaf0f;border-radius:11px;padding:14px 16px;color:#694500;margin:0 0 14px}.com-app .pa-notice b{display:block;font-size:15px;margin-bottom:3px}
+.com-app .pa-card{border:1px solid var(--line);border-left:5px solid #C46A00;border-radius:14px;background:#fff;padding:14px 16px;box-shadow:0 3px 12px #17343e06}
+.com-app .pa-card.pa-ok{border-left-color:#00835e}.com-app .pa-card.pa-warn{border-left-color:#ae5900}.com-app .pa-card.pa-bad{border-left-color:#be3030}
+.com-app .pa-c5{display:grid;grid-template-columns:1.5fr 1fr 1fr 1.2fr auto;gap:12px;align-items:center}.com-app .pa-c5 h3{margin:0;font-size:15px}.com-app .pa-c5 small{display:block;color:var(--mut);font-size:12px}
+.com-app .pa-c5 .label{display:block}.com-app .pa-c5 strong{font-size:18px}.com-app .pa-limit{background:#e6f9fb;padding:10px;border-radius:10px;color:#005563}
+.com-app .pa-card .pa-act{margin-top:8px}.com-app .pa-card summary{cursor:pointer;font-weight:800;color:#006777;padding-top:12px;min-height:38px;font-size:13px}
+.com-app .pa-card details[open] summary{border-top:1px solid #e5ecef;margin-top:12px}
+.com-app .pa-fields{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:12px;align-items:start}.com-app .pa-panel{background:#f4f8fa;border-radius:12px;padding:16px}
+.com-app .pa-panel .field{display:block;margin-bottom:8px}.com-app .pa-panel .input{width:100%}.com-app .pa-big{font-size:19px;font-weight:700}.com-app .pa-panel .btn{margin-top:6px}
+.com-app .pa-result{padding:10px;border-radius:8px;margin:6px 0;font-weight:700}.com-app .pa-result.good{background:#def7ed;color:#006c4b}.com-app .pa-result.warn{background:#fff2d8;color:#884300}
+.com-app .pa-panel form{border-top:1px solid #ccdade;margin-top:10px;padding-top:12px}.com-app .pa-panel form h3{margin:0 0 6px}.com-app .pa-excl td{color:#8a9aa3;text-decoration:line-through}.com-app .pa-excl small{text-decoration:none}
+.com-app .pa-cuits{margin-top:10px}.com-app .pa-cuits .chip{display:inline-block;margin:4px 4px 0 0;cursor:default}.com-app .pa-x{border:0;background:none;color:#be3030;font-weight:800;cursor:pointer;padding:0 2px}
+.com-app .pa-per{display:block;color:var(--mut);margin-top:4px}
+@media(max-width:800px){.com-app .pa-c5{grid-template-columns:1fr 1fr}.com-app .pa-cli{grid-column:1/-1}.com-app .pa-st{grid-column:1/-1}.com-app .pa-fields{grid-template-columns:1fr}.com-app .pa-c5 strong{font-size:16px}.com-app .pa-card{padding:12px}}
+.com-app .pa-list>*,.com-app .pa-c5>*,.com-app .pa-fields>*,.com-app .pa-panel>*{min-width:0}.com-app .pa-card{max-width:100%}.com-app .pa-panel .btn{white-space:normal;max-width:100%}.com-app .pa-fields .tablewrap{max-width:100%;overflow-x:auto}
+.com-app .pa-cuits .row{flex-wrap:wrap}.com-app .pa-cuits .row .input{flex:1 1 140px;min-width:0}
+.com-app .pa-fields table.tbl{min-width:0;width:100%;table-layout:auto}.com-app .pa-fields table.tbl td{padding:7px 6px;white-space:normal;word-break:break-word}

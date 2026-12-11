@@ -3,7 +3,7 @@
 import '../styles/com.css';
 import { computeSchedule, arDate, FREQ, FREQ_PLURAL, dmyFull, addDays as calAddDays } from './com-schedule.js';
 import { renderMailPanel, wireMailPanel } from './com-mail-panel.js';
-import { parseValores, ORIGEN as PA_ORIGEN, ESTADO as PA_ESTADO } from './echeq-preaprob.js';
+import { parseValores, ORIGEN as PA_ORIGEN, ESTADO as PA_ESTADO, MOTIVO as PA_MOT, simular, soloDigitos } from './echeq-preaprob.js';
 import { requestNumber, detailView, scheduleTable, moneyAR, pill as azPill, signature, startWaitTicker, pendingSince, fmtElapsed, hora as azHora } from './com-detail.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n == null || n === '' ? '—' : '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 0 });
@@ -53,13 +53,17 @@ const paAnte = p => !p.last_date ? 'Sin antecedentes de E-CHEQ'
   : p.origin === 'AMBOS' ? 'Último E-CHEQ recibido y autorización aprobada: <b>' + dmy(p.last_date) + '</b>' + (p.ap_number ? ' · ' + esc(p.ap_number) : '')
   : 'Último E-CHEQ recibido: <b>' + dmy(p.last_date) + '</b>';
 function preBox(p, withUse) {
-  if (p.status === 'APROBADO') return '<div class="note good pa-box" data-pre="APROBADO"><div class="row between start"><div><b>PRE-APROBACIÓN DE E-CHEQ VIGENTE</b> hasta el <b>' + dmy(p.valid_until) + '</b><br>' + paAnte(p) +
-    ' (' + esc(PA_ORIGEN[p.origin] || '') + ', hace ' + p.days + ' día' + (p.days === 1 ? '' : 's') + ').<br><small>No hace falta pedir otra autorización solo por la revisión de 60 días. Los demás controles se mantienen; registrar el uso NO renueva el vencimiento.</small></div>' + paPill(p.status) + '</div>' +
+  const m2 = n => n == null ? '—' : '$ ' + Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const aviso = '<br><small><b>Solo se aceptan E-CHEQ emitidos por los CUIT aprobados del cliente.</b> Si el E-CHEQ es de un tercero, enviá la solicitud aunque el importe esté dentro del límite.</small>';
+  if (p.status === 'APROBADO') return '<div class="note good pa-box" data-pre="APROBADO"><div class="row between start"><div><b>PRE-APROBACIÓN DE E-CHEQ VIGENTE</b> hasta el <b>' + dmy(p.valid_until) + '</b> (inicio ' + dmy(p.start_date || p.last_date) + ').<br>' +
+    'Promedio de los últimos 60 días: <b>' + m2(p.avg_60) + '</b> (' + (p.n_60 || 0) + ' E-CHEQ) · máximo permitido: <b>' + m2(p.max_allowed) + '</b> (+' + Number(p.margin_pct).toLocaleString('es-AR') + ' %).' + aviso +
+    '<br><small>Registrar el uso NO renueva el vencimiento. El servidor valida el CUIT del emisor y el importe.</small></div>' + paPill(p.status) + '</div>' +
     (withUse ? '<button class="btn secondary" type="button" data-pre-use style="margin-top:9px">✔ Registrar uso de pre-aprobación</button>' : '') + '</div>';
   if (p.status === 'SUSPENDIDO') return '<div class="note pa-box pa-box-bad" data-pre="SUSPENDIDO"><div class="row between start"><div><b>PRE-APROBACIÓN SUSPENDIDA por Administración.</b><br>Requiere intervención de Administración: enviá la solicitud de autorización.</div>' + paPill(p.status) + '</div></div>';
-  return '<div class="note warn pa-box" data-pre="CONSULTAR"><div class="row between start"><div><b>CONSULTAR:</b> ' + (p.last_date ? 'el último antecedente (' + dmy(p.last_date) + ') tiene ' + p.days + ' días; superó los 60.' : 'el cliente no registra antecedentes de E-CHEQ.') +
-    '<br>Requiere autorización de Administración: enviá la solicitud.</div>' + paPill(p.status) + '</div></div>';
+  const porque = { VENCIDO: 'la pre-aprobación venció el ' + dmy(p.valid_until) + ' (las autorizaciones y recibos posteriores no la renuevan).', SIN_VALORES: 'no hay E-CHEQ recibidos en los últimos 60 días («Sin valores recibidos»).', SIN_AUTORIZACION: 'el cliente no tiene una pre-aprobación vigente.' }[p.motivo] || 'el cliente no tiene una pre-aprobación vigente.';
+  return '<div class="note warn pa-box" data-pre="CONSULTAR"><div class="row between start"><div><b>CONSULTAR:</b> ' + porque + '<br>Requiere autorización de Administración: enviá la solicitud.</div>' + paPill(p.status) + '</div></div>';
 }
+
 
 // KPI con base «financiación propia otorgada en el mes calendario anterior» (servidor: _com_kpi_raw · base FINANCIACION_OTORGADA)
 // Importe escrito por Comercial en formato argentino: «600000», «600.000», «600000,50», «600.000,50» o «$ 597.986,24».
@@ -801,26 +805,37 @@ async function mount(api, me, host) {
       } catch (x) { out.textContent = errMsg(x); }
     };
   }
-  // ---------- PRE-APROBACIONES E-CHEQ (consulta SOLO al abrir, buscar, filtrar o paginar · sin actualización automática) ----------
+  // ---------- PRE-APROBACIONES E-CHEQ V2 (consulta SOLO al abrir, buscar, filtrar, paginar o desplegar una ficha · sin actualización automática) ----------
   async function vPre(m, viewSeq = st.viewSeq) {
-    const P = st.pa = st.pa || { q: '', f: 'TODOS', off: 0 }, adm = !!cfg.is_admin;
+    const P = st.pa = st.pa || { q: '', f: 'TODOS', off: 0 }, adm = !!cfg.is_admin, com = !!cfg.can_request;
+    P.det = {}; P.sim = P.sim || {};
     const F = [['TODOS', 'Todos'], ['APROBADO', 'Aprobados'], ['CONSULTAR', 'Consultar'], ['SUSPENDIDO', 'Suspendidos']];
-    m.innerHTML = head('AUTORIZACIONES COMERCIALES · E-CHEQ', 'Pre-aprobaciones', 'Vigencia de 60 días corridos (inclusive, fecha de Argentina) desde el último E-CHEQ recibido según Cianbox o la última autorización de E-CHEQ aprobada en la app. Solo para E-CHEQ: no cambia importes, plazos ni otros controles.',
-      adm ? '<div class="row" style="gap:8px"><label class="btn primary" for="paFile" style="cursor:pointer">⇪ Importar valores en cartera</label><input type="file" id="paFile" accept=".xlsx,.xls" hidden><button class="btn outline" type="button" id="paHist">Historial de modificaciones</button></div>' : '') +
-      '<section class="card"><div class="pa-bar"><input class="input" id="paQ" type="search" autocomplete="off" placeholder="Buscar por nombre, código de cliente o CUIT" value="' + esc(P.q) + '">' +
+    m.innerHTML = head('AUTORIZACIONES COMERCIALES · E-CHEQ', 'Pre-aprobaciones', 'Vigencia de 60 días desde la primera autorización de cada período. Las autorizaciones y los recibos posteriores conservan el vencimiento original.',
+      adm ? '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="paMargin">⚙ Configurar margen · <span id="paMarginV">…</span></button><label class="btn outline" for="paFile" style="cursor:pointer">⇪ Importar valores en cartera</label><input type="file" id="paFile" accept=".xlsx,.xls" hidden><button class="btn outline" type="button" id="paHist">Historial de modificaciones</button></div>' : '') +
+      '<div class="pa-notice" role="note" data-pa-aviso><b>⚠️ IMPORTANTE — ACEPTACIÓN DE E-CHEQ</b>Solo se aceptan E-CHEQ emitidos por los CUIT aprobados del cliente.<br>Si el E-CHEQ pertenece a un tercero, deberá solicitarse autorización a Administración, independientemente del importe y de la vigencia de la pre-aprobación.</div>' +
+      '<section class="card"><div class="pa-bar"><input class="input" id="paQ" type="search" autocomplete="off" placeholder="Buscar por nombre, código o CUIT" value="' + esc(P.q) + '">' +
       '<div class="quick" role="group" aria-label="Filtrar por estado">' + F.map(([k, l]) => '<button type="button" class="chip' + (P.f === k ? ' active' : '') + '" data-paf="' + k + '">' + l + '</button>').join('') + '</div></div>' +
-      '<div id="paPend"></div><div id="paList" class="pa-list"><p class="micro">Consultando…</p></div><div id="paPag" class="row between" style="margin-top:10px"></div></section>';
+      '<div id="paPend"></div><div class="row between" style="margin:2px 0 8px"><b id="paCount"></b><small class="micro" id="paVentana"></small></div><div id="paList" class="pa-list"><p class="micro">Consultando…</p></div><div id="paPag" class="row between" style="margin-top:10px"></div></section>';
     let tmr; $('#paQ').oninput = e => { clearTimeout(tmr); const v = e.target.value; tmr = setTimeout(() => { const t = v.trim(); if (t.length === 1) return; P.q = t; P.off = 0; load(); }, 350); };
     host.querySelectorAll('[data-paf]').forEach(b => b.onclick = () => { P.f = b.dataset.paf; P.off = 0; host.querySelectorAll('[data-paf]').forEach(x => x.classList.toggle('active', x === b)); load(); });
-    if (adm) { $('#paFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importar(f); }; $('#paHist').onclick = () => historial(0); }
+    if (adm) { $('#paFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importar(f); }; $('#paHist').onclick = () => historial(0); $('#paMargin').onclick = margen; }
+    const pct = v => (v == null ? '—' : Number(v).toLocaleString('es-AR', { maximumFractionDigits: 2 })) + ' %';
+    const m2 = n => n == null || n === '' ? '—' : '$ ' + Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const hoyAR = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
+    const masDias = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+    const modal = (title, body) => { $('#comModal').innerHTML = '<div class="modalbg"><div class="modal pa-modal" role="dialog" aria-modal="true"><div class="sectionhead"><h2>' + title + '</h2><button class="btn outline" type="button" data-close>Cerrar</button></div><div id="paModal">' + body + '</div></div></div>';
+      $('[data-close]').onclick = () => { $('#comModal').innerHTML = ''; }; return $('#paModal'); };
     await load();
     async function load() {
       const seq = P.seq = (P.seq || 0) + 1, box = $('#paList'); if (!box) return;
       let d; try { d = await api.comEcheqList(P.q, P.f, P.off, 25); setConn(true); }
       catch (e) { if (isForbidden(e)) { lockOut(); return; } if (seq === P.seq && $('#paList')) $('#paList').innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; return; }
       if (disposed || st.locked || st.tab !== 'preaprob' || seq !== P.seq || !document.body.contains(box)) return;
-      P.items = d.items;
-      box.innerHTML = d.items.length ? d.items.map(row).join('') : '<p class="micro" data-pa-vacio>Sin clientes para esta búsqueda.</p>';
+      P.items = d.items; P.margin = d.margin_pct; P.maxDays = d.cheq_max_days || 90; P.det = {};
+      if ($('#paMarginV')) $('#paMarginV').textContent = pct(d.margin_pct);
+      $('#paCount').textContent = d.total === 1 ? '1 cliente' : d.total.toLocaleString('es-AR') + ' clientes';
+      $('#paVentana').textContent = d.ventana ? 'Promedio por E-CHEQ recibido · ' + dmy(d.ventana.desde) + ' al ' + dmy(d.ventana.hasta) : '';
+      box.innerHTML = d.items.length ? d.items.map(card).join('') : '<p class="micro" data-pa-vacio>Sin clientes para esta búsqueda.</p>';
       $('#paPend').innerHTML = adm && d.pendientes ? '<div class="note warn" style="margin:0 0 10px"><b>' + d.pendientes + ' cliente' + (d.pendientes === 1 ? '' : 's') + ' de Cianbox pendiente' + (d.pendientes === 1 ? '' : 's') + ' de identificación.</b> Sus E-CHEQ no cuentan hasta que se asignen. <button class="btn outline" type="button" id="paPendBtn">Revisar</button></div>' : '';
       const to = Math.min(d.total, P.off + d.items.length);
       $('#paPag').innerHTML = '<span class="micro">' + (d.total ? (P.off + 1) + '–' + to + ' de ' + d.total.toLocaleString('es-AR') : '0 resultados') + '</span><div class="row" style="gap:6px"><button class="btn outline" type="button" id="paPrev"' + (P.off ? '' : ' disabled') + '>‹ Anteriores</button><button class="btn outline" type="button" id="paNext"' + (to < d.total ? '' : ' disabled') + '>Siguientes ›</button></div>';
@@ -828,17 +843,96 @@ async function mount(api, me, host) {
       if ($('#paPendBtn')) $('#paPendBtn').onclick = pendientes;
       box.querySelectorAll('[data-pa-ant]').forEach(b => b.onclick = () => antecedentes(b.dataset.paAnt));
       box.querySelectorAll('[data-pa-sus]').forEach(b => b.onclick = () => suspender(P.items.find(x => x.id === b.dataset.paSus)));
+      box.querySelectorAll('details[data-pa-det]').forEach(dt => dt.ontoggle = () => { if (dt.open) ficha(dt); });   // el detalle se consulta SOLO al desplegar
     }
-    function row(p) {
-      const [k] = PA_ESTADO[p.status] || ['warn'];
-      return '<article class="pa-row pa-' + k + '" data-pa-id="' + esc(p.id) + '"><div class="pa-cli"><b>' + esc(p.razon_social) + '</b><small>Código ' + esc(p.erp_id) + (p.cuit ? ' · CUIT ' + esc(p.cuit) : '') + (p.nombre ? ' · ' + esc(p.nombre) : '') + '</small></div>' +
-        '<div class="pa-ante"><span class="label">Último antecedente</span><span>' + paAnte(p) + '</span><small>' + (p.origin ? 'Origen: ' + esc(PA_ORIGEN[p.origin]) : '') + (p.ap_by && p.origin !== 'CIANBOX' ? ' · autorizó ' + esc(String(p.ap_by).split(' — ')[0]) : '') + '</small></div>' +
-        '<div class="pa-num"><span class="label">Días</span><b>' + (p.days ?? '—') + '</b></div><div class="pa-num"><span class="label">Vigencia hasta</span><b>' + (p.valid_until ? dmy(p.valid_until) : '—') + '</b></div>' +
-        '<div class="pa-st">' + paPill(p.status) + (adm && p.susp_reason ? '<small>Motivo: ' + esc(p.susp_reason) + '</small>' : '') + '</div>' +
-        (adm ? '<div class="pa-act"><button class="btn outline" type="button" data-pa-ant="' + esc(p.id) + '">Antecedentes</button><button class="btn ' + (p.status === 'SUSPENDIDO' ? 'success' : 'danger') + '" type="button" data-pa-sus="' + esc(p.id) + '">' + (p.status === 'SUSPENDIDO' ? 'Restablecer' : 'Suspender') + '</button></div>' : '') + '</article>';
+    function card(p) {
+      const [k] = PA_ESTADO[p.status] || ['warn'], ini = p.start_date ? 'Inicio ' + dmy(p.start_date) + (p.start_origin === 'APP' ? (p.start_ref ? ' · ' + esc(p.start_ref) : '') : ' · E-CHEQ Cianbox') : (p.motivo === 'SIN_AUTORIZACION' ? 'Sin autorización' : '');
+      const limite = p.status === 'APROBADO' ? m2(p.max_allowed) : '—';
+      return '<article class="pa-card pa-' + k + '" data-pa-id="' + esc(p.id) + '"><div class="pa-c5">' +
+        '<div class="pa-cli"><h3>' + esc(p.razon_social) + '</h3><small>Cód. ' + esc(p.erp_id) + (p.cuit ? ' · CUIT ' + esc(p.cuit) : '') + '</small></div>' +
+        '<div><span class="label">Vigencia hasta</span><b>' + (p.valid_until ? dmy(p.valid_until) : '—') + '</b><small>' + ini + '</small></div>' +
+        '<div><span class="label">Promedio · 60 días</span><strong data-pa-avg>' + (p.n_60 ? m2(p.avg_60) : 'Sin valores recibidos') + '</strong><small>' + (p.n_60 || 0) + ' E-CHEQ</small></div>' +
+        '<div class="pa-limit"><span class="label">Hasta (+' + pct(p.margin_pct) + ')</span><strong data-pa-max>' + limite + '</strong></div>' +
+        '<div class="pa-st">' + paPill(p.status) + (p.motivo && p.status === 'CONSULTAR' ? '<small>' + esc(PA_MOT[p.motivo] || '') + '</small>' : '') + (adm && p.susp_reason ? '<small>Motivo: ' + esc(p.susp_reason) + '</small>' : '') + '</div></div>' +
+        (adm ? '<div class="pa-act"><button class="btn outline" type="button" data-pa-ant="' + esc(p.id) + '">Antecedentes</button><button class="btn ' + (p.status === 'SUSPENDIDO' ? 'success' : 'danger') + '" type="button" data-pa-sus="' + esc(p.id) + '">' + (p.status === 'SUSPENDIDO' ? 'Restablecer' : 'Suspender') + '</button></div>' : '') +
+        '<details data-pa-det="' + esc(p.id) + '"><summary>Ver valores y consultar un importe</summary><div class="pa-body"><p class="micro">Consultando…</p></div></details></article>';
     }
-    const modal = (title, body) => { $('#comModal').innerHTML = '<div class="modalbg"><div class="modal pa-modal" role="dialog" aria-modal="true"><div class="sectionhead"><h2>' + title + '</h2><button class="btn outline" type="button" data-close>Cerrar</button></div><div id="paModal">' + body + '</div></div></div>';
-      $('[data-close]').onclick = () => { $('#comModal').innerHTML = ''; }; return $('#paModal'); };
+    async function ficha(dt) {
+      const id = dt.dataset.paDet, body = dt.querySelector('.pa-body'), it = P.items.find(x => x.id === id);
+      let d = P.det[id];
+      if (!d) { try { d = P.det[id] = await api.comEcheqDetail(id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } body.innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; return; } }
+      if (!document.body.contains(body)) return;
+      const cuenta = d.valores.filter(v => v.cuenta), total = cuenta.reduce((a, v) => a + Number(v.importe), 0);
+      const aps = d.autorizaciones_periodo || [], ini = aps.find(x => x.inicia);
+      body.innerHTML = '<div class="pa-fields"><div><b>Valores recibidos en los últimos 60 días</b>' +
+        (d.valores.length ? '<div class="tablewrap"><table class="tbl compact" data-pa-valores><tbody>' + d.valores.map(v => '<tr' + (v.cuenta ? '' : ' class="pa-excl"') + '><td>' + dmy(v.fecha) + '</td><td>E-CHEQ' + (v.banco ? '<br><small>' + esc(v.banco) + (v.cheque ? ' · N.º ' + esc(v.cheque) : '') + '</small>' : '') + (v.cuenta_cliente ? '<br><small>Cuenta vinculada: ' + esc(v.cuenta_cliente) + '</small>' : '') + (v.cuenta ? '' : '<br><small>No cuenta: ' + esc(v.estado || 'importe inválido') + '</small>') + '</td><td style="text-align:right"><b>' + m2(v.importe) + '</b></td></tr>').join('') + '</tbody></table></div>' : '') +
+        '<p data-pa-calc>' + (cuenta.length ? m2(total) + ' ÷ ' + cuenta.length + ' = <b>' + m2(d.avg_60) + '</b>' : 'Sin E-CHEQ recibidos en el período.') + '</p>' +
+        '<small class="pa-per">' + (d.start_date ? (d.start_origin === 'APP' ? 'Primera autorización del período · ' + dmy(d.start_date) + (ini ? ' · ' + esc(ini.numero) : '') : 'Inicio del período (cliente histórico, E-CHEQ recibido) · ' + dmy(d.start_date)) + '<br>' +
+          aps.filter(x => !x.inicia).map(x => 'Autorización intermedia · ' + dmy(x.fecha) + ' · ' + esc(x.numero) + ' (no extiende)<br>').join('') + 'Vencimiento original · <b>' + dmy(d.valid_until) + '</b>' : 'Sin período de pre-aprobación. Requiere autorización de Administración.') + '</small>' +
+        '<div class="pa-cuits"><span class="label">CUIT aprobados del cliente</span>' + (d.cuits_aprobados.length ? d.cuits_aprobados.map(c => '<span class="chip">' + (c.dni ? 'CUIT con DNI ' + esc(c.dni) + (c.origen === 'DNI' ? ' · del cliente' : ' · ' + esc(c.cuenta)) : esc(c.cuit) + ' · ' + (c.origen === 'CLIENTE' ? 'del cliente' : c.origen === 'CUENTA_VINCULADA' ? 'cuenta vinculada: ' + esc(c.cuenta) : 'aprobado por Administración')) + (adm && c.origen === 'ADMINISTRACION' ? ' <button type="button" class="pa-x" data-cuit-del="' + esc(c.cuit) + '" title="Quitar">✕</button>' : '') + '</span>').join(' ') : '<small>Ninguno</small>') +
+          ((d.vinculadas || []).length ? '<small class="pa-per">Cuentas vinculadas (mismo titular; suman sus E-CHEQ al promedio): ' + d.vinculadas.map(v => esc(v.razon_social) + ' · cód. ' + esc(v.erp_id) + (adm ? ' <button type="button" class="pa-x" data-link-del="' + esc(v.erp_id) + '" title="Desvincular">✕</button>' : '')).join(' · ') + '</small>' : '') +
+          (adm ? '<div class="row" style="gap:6px;margin-top:6px"><input class="input" data-cuit-new inputmode="numeric" maxlength="13" placeholder="CUIT a aprobar"><input class="input" data-cuit-nota placeholder="Motivo (obligatorio)"><button class="btn outline" type="button" data-cuit-add>Aprobar CUIT</button></div>' +
+            '<div class="row" style="gap:6px;margin-top:6px"><input class="input" data-link-code inputmode="numeric" maxlength="20" placeholder="Código de la otra cuenta"><input class="input" data-link-nota placeholder="Motivo (obligatorio)"><button class="btn outline" type="button" data-link-add>Vincular cuenta</button></div>' : '') + '</div></div>' +
+        '<div class="pa-panel"><label class="field"><span>CUIT DEL EMISOR DEL E-CHEQ</span><input class="input" data-sim-cuit inputmode="numeric" maxlength="13" placeholder="11 dígitos" value="' + esc((P.sim[id] || {}).cuit || '') + '"></label>' +
+        (d.cuit ? '<button class="btn outline" type="button" data-sim-own style="margin:-2px 0 8px">Usar el CUIT del cliente (' + esc(d.cuit) + ')</button>' : '') +
+        '<label class="field"><span>IMPORTE DEL E-CHEQ A RECIBIR ($)</span><input class="input pa-big" data-sim-monto inputmode="decimal" placeholder="Ingresá el importe" value="' + esc((P.sim[id] || {}).monto || '') + '"></label>' +
+        '<div class="pa-result" data-sim-res role="status"></div><small class="micro" data-sim-note></small>' +
+        (com ? '<button class="btn primary wfull" type="button" data-sim-ask hidden>Solicitar autorización</button><button class="btn success wfull" type="button" data-sim-use hidden>Registrar uso de pre-aprobación</button>' +
+          '<form data-sim-form hidden><h3 data-sim-title>Solicitud de E-CHEQ</h3><p class="micro" data-sim-recap></p>' +
+          '<label class="field"><span>FECHA DE COBRO</span><input class="input" type="date" data-sim-due required min="' + hoyAR() + '" max="' + masDias(hoyAR(), P.maxDays) + '"></label>' +
+          '<label class="field"><span>N.º DE PEDIDO / REFERENCIA</span><input class="input" data-sim-order maxlength="60" placeholder="Opcional"></label>' +
+          '<label class="field" data-sim-obs-w><span>OBSERVACIÓN (OPCIONAL)</span><textarea class="input" rows="2" data-sim-obs maxlength="300" placeholder="Información para Administración"></textarea></label>' +
+          '<div class="row" style="gap:8px"><button class="btn primary" type="submit" data-sim-send>Enviar</button><button class="btn outline" type="button" data-sim-cancel>Cancelar</button></div></form>' : '') +
+        '<div class="note good" data-sim-done hidden></div></div></div>';
+      const $b = sel => body.querySelector(sel), cuitsOK = d.cuits_aprobados;
+      const upd = () => {
+        const s0 = P.sim[id] = { cuit: $b('[data-sim-cuit]').value, monto: $b('[data-sim-monto]').value }, monto = parseImporte(s0.monto), r = simular(d, monto, s0.cuit, cuitsOK);
+        const res = $b('[data-sim-res]'); res.className = 'pa-result ' + (r.aceptado ? 'good' : 'warn');
+        res.textContent = !r.valido ? (r.motivos.length && d.status !== 'APROBADO' ? 'Requiere autorización · ' + r.motivos.join(' · ') : 'Ingresá un importe válido') : r.aceptado ? (r.dentroPromedio ? '✓ Aceptado · dentro del promedio' : '✓ Aceptado · dentro del margen permitido') : 'Requiere autorización · ' + r.motivos.join(' · ');
+        $b('[data-sim-note]').textContent = d.status === 'APROBADO' ? 'Máximo para CUIT aprobado del cliente: ' + m2(d.max_allowed) + ' (promedio ' + m2(d.avg_60) + ' + ' + pct(d.margin_pct) + ').' : 'Sin límite habilitado para registro directo.';
+        if (com) { $b('[data-sim-ask]').hidden = !r.valido || r.aceptado; $b('[data-sim-use]').hidden = !r.aceptado; $b('[data-sim-form]').hidden = true; $b('[data-sim-done]').hidden = true; }
+        return r;
+      };
+      $b('[data-sim-cuit]').oninput = upd; $b('[data-sim-monto]').oninput = upd;   // simulador LOCAL: no consulta al servidor mientras se escribe
+      if ($b('[data-sim-own]')) $b('[data-sim-own]').onclick = () => { $b('[data-sim-cuit]').value = d.cuit; upd(); };
+      upd();
+      if (adm) {
+        const add = $b('[data-cuit-add]'); if (add) add.onclick = async () => { try { await api.comEcheqIssuerSet(id, $b('[data-cuit-new]').value, true, $b('[data-cuit-nota]').value); toast('CUIT aprobado para ' + d.razon_social + '.'); delete P.det[id]; ficha(dt); } catch (e) { toast(errMsg(e), true); } };
+        const la = $b('[data-link-add]'); if (la) la.onclick = async () => { try { const r = await api.comEcheqLink(id, $b('[data-link-code]').value, true, $b('[data-link-nota]').value); toast('Cuenta vinculada: ' + r.otra_cuenta + '.'); delete P.det[id]; load(); } catch (e) { toast(errMsg(e), true); } };
+        body.querySelectorAll('[data-link-del]').forEach(b => b.onclick = async () => { if (!confirm('¿Desvincular la cuenta con código ' + b.dataset.linkDel + '?')) return; try { await api.comEcheqLink(id, b.dataset.linkDel, false, null); toast('Cuentas desvinculadas.'); load(); } catch (e) { toast(errMsg(e), true); } });
+        body.querySelectorAll('[data-cuit-del]').forEach(b => b.onclick = async () => { if (!confirm('¿Quitar el CUIT ' + b.dataset.cuitDel + ' de los aprobados de ' + d.razon_social + '?')) return; try { await api.comEcheqIssuerSet(id, b.dataset.cuitDel, false, null); toast('CUIT quitado.'); delete P.det[id]; ficha(dt); } catch (e) { toast(errMsg(e), true); } });
+      }
+      if (!com) return;
+      let modo = null;
+      const abrir = m0 => { const r = upd(); modo = m0; const f = $b('[data-sim-form]'); f.hidden = false; $b('[data-sim-ask]').hidden = true; $b('[data-sim-use]').hidden = true;
+        $b('[data-sim-title]').textContent = m0 === 'ASK' ? 'Solicitud de autorización de E-CHEQ' : 'Registrar uso de pre-aprobación';
+        $b('[data-sim-obs-w]').hidden = m0 !== 'ASK'; $b('[data-sim-send]').textContent = m0 === 'ASK' ? 'Enviar solicitud' : 'Registrar uso';
+        $b('[data-sim-recap]').textContent = d.razon_social + ' · CUIT ' + (d.cuit || '—') + ' · ' + m2(r.monto) + ' · emisor ' + (soloDigitos($b('[data-sim-cuit]').value) || 'sin informar') + (m0 === 'ASK' ? ' · ' + r.motivos.join(' · ') : ' · ✓ aceptado');
+        f.scrollIntoView({ block: 'nearest' }); };
+      $b('[data-sim-ask]').onclick = () => abrir('ASK'); $b('[data-sim-use]').onclick = () => abrir('USE'); $b('[data-sim-cancel]').onclick = upd;
+      $b('[data-sim-form]').onsubmit = async e => { e.preventDefault(); const r = simular(d, parseImporte($b('[data-sim-monto]').value), $b('[data-sim-cuit]').value, cuitsOK);
+        const t = { amount: r.monto, due_date: $b('[data-sim-due]').value, issuer_cuit: soloDigitos($b('[data-sim-cuit]').value) }, order = $b('[data-sim-order]').value.trim(), btn = $b('[data-sim-send]'); btn.disabled = true;
+        try {
+          if (modo === 'ASK') {
+            const nota = ('Pre-aprobación E-CHEQ · promedio ' + (d.n_60 ? m2(d.avg_60) + ' (' + d.n_60 + ' E-CHEQ)' : 'sin valores recibidos') + ' · máximo ' + (d.max_allowed != null ? m2(d.max_allowed) + ' (+' + pct(d.margin_pct) + ')' : '—') + ' · motivo: ' + r.motivos.join(' · ') + ($b('[data-sim-obs]').value.trim() ? ' · ' + $b('[data-sim-obs]').value.trim() : '')).slice(0, 600);
+            const sig = JSON.stringify(['ECHEQ', id, order, t, nota]); if (!P.op || P.op.sig !== sig) P.op = { sig, id: 'pa-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) };
+            const x = await api.comCreate('ECHEQ', id, order, t, nota, P.op.id); P.op = null;
+            $b('[data-sim-form]').hidden = true; const ok = $b('[data-sim-done]'); ok.hidden = false; ok.textContent = '✓ Solicitud ' + (x.number || '') + ' enviada · pendiente de aprobación' + (x.approver ? ' de ' + String(x.approver).split(' — ')[0] : '') + ' · ' + d.razon_social + ' · ' + m2(r.monto);
+          } else {
+            const sig = JSON.stringify(['USE', id, order, t]); if (!P.op || P.op.sig !== sig) P.op = { sig, id: 'pu-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) };
+            const x = await api.comEcheqUse(id, order, t, P.op.id); P.op = null;
+            $b('[data-sim-form]').hidden = true; const ok = $b('[data-sim-done]'); ok.hidden = false; ok.textContent = '✓ Uso registrado · ' + m2(r.monto) + ' · la vigencia NO cambia: hasta ' + dmy(x.valid_until) + '.';
+          }
+        } catch (x) { if (isForbidden(x) && !/Comercial/.test(errMsg(x))) { lockOut(); return; } toast(errMsg(x), true); } finally { btn.disabled = false; } };
+    }
+    async function margen() {
+      const b = modal('Margen sobre el promedio', '<p>Se aplica a todos los clientes con pre-aprobación vigente. Ingresá 0 para aceptar hasta el promedio. No modifica operaciones ya registradas.</p>' +
+        '<label class="field"><span>MARGEN ADICIONAL (%)</span><input class="input" id="paPct" type="number" min="0" max="500" step="0.01" value="' + esc(P.margin) + '"></label><p class="micro" id="paPctEj"></p>' +
+        '<div class="row" style="gap:8px;margin-top:8px"><button class="btn primary" type="button" id="paPctOk">Guardar</button><button class="btn outline" type="button" data-close2>Cancelar</button></div>');
+      const ej = () => { const v = Number(b.querySelector('#paPct').value); b.querySelector('#paPctEj').textContent = isFinite(v) && v >= 0 ? 'Con un promedio de $ 500.000, se acepta hasta ' + m2(500000 * (1 + v / 100)) + '.' : 'Ingresá un porcentaje válido.'; };
+      b.querySelector('#paPct').oninput = ej; ej(); b.querySelector('[data-close2]').onclick = () => { $('#comModal').innerHTML = ''; };
+      b.querySelector('#paPctOk').onclick = async () => { try { const r = await api.comEcheqSetMargin(Number(b.querySelector('#paPct').value)); $('#comModal').innerHTML = ''; toast(r.repeated ? 'El margen no cambió.' : 'Margen actualizado a ' + pct(r.margin_pct) + ' (antes ' + pct(r.anterior) + ').'); load(); } catch (e) { toast(errMsg(e), true); } };
+    }
     async function suspender(p) {
       if (!p) return;
       if (p.status === 'SUSPENDIDO') { if (!confirm('¿Restablecer la pre-aprobación de ' + p.razon_social + '?\nEl estado vuelve a calcularse con sus antecedentes.')) return;
@@ -861,9 +955,9 @@ async function mount(api, me, host) {
     async function historial(off) {
       const b = off ? $('#paModal') : modal('Historial de modificaciones', '<p class="micro">Consultando…</p>');
       let L; try { L = await api.comEcheqHistory(off, 25); } catch (e) { b.innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; return; }
-      const A = { ECHEQ_IMPORTACION: 'Importación', ECHEQ_SUSPENDIDA: 'Suspensión', ECHEQ_RESTABLECIDA: 'Restablecimiento', ECHEQ_CLIENTE_ASIGNADO: 'Cliente identificado' };
+      const A = { ECHEQ_IMPORTACION: 'Importación', ECHEQ_SUSPENDIDA: 'Suspensión', ECHEQ_RESTABLECIDA: 'Restablecimiento', ECHEQ_CLIENTE_ASIGNADO: 'Cliente identificado', ECHEQ_MARGEN: 'Margen modificado', ECHEQ_CUIT_APROBADO: 'CUIT emisor aprobado', ECHEQ_CUIT_QUITADO: 'CUIT emisor quitado', ECHEQ_CUENTAS_VINCULADAS: 'Cuentas vinculadas', ECHEQ_CUENTAS_DESVINCULADAS: 'Cuentas desvinculadas' };
       const html = L.map(x => '<div class="request" style="cursor:default"><b>' + esc(A[x.accion] || x.accion) + '</b>' + (x.cliente ? ' · ' + esc(x.cliente) : '') + '<small>' + when(x.fecha) + ' · ' + esc(String(x.usuario || '').split(' — ')[0]) + '</small><small>' +
-        esc(x.accion === 'ECHEQ_IMPORTACION' ? (x.detalle.archivo || '') + ' · ' + x.detalle.a_guardar + ' E-CHEQ nuevos · ' + x.detalle.nuevos_antecedentes + ' clientes nuevos · ' + x.detalle.antecedentes_actualizados + ' actualizados' : x.detalle && x.detalle.motivo ? 'Motivo: ' + x.detalle.motivo : x.detalle && x.detalle.nombre_cianbox ? 'Nombre en Cianbox: ' + x.detalle.nombre_cianbox : '') + '</small></div>').join('');
+        esc(x.accion === 'ECHEQ_IMPORTACION' ? (x.detalle.archivo || '') + ' · ' + x.detalle.a_guardar + ' E-CHEQ nuevos · ' + x.detalle.nuevos_antecedentes + ' clientes nuevos · ' + x.detalle.antecedentes_actualizados + ' actualizados' : x.accion === 'ECHEQ_MARGEN' ? 'De ' + (x.antes && x.antes.margen != null ? x.antes.margen : '—') + ' % a ' + x.detalle.margen + ' %' : x.detalle && x.detalle.otra_cuenta ? 'Con ' + x.detalle.otra_cuenta + ' (cód. ' + x.detalle.codigo + ')' + (x.detalle.motivo ? ' · ' + x.detalle.motivo : '') : x.detalle && x.detalle.cuit ? 'CUIT ' + x.detalle.cuit + (x.detalle.motivo ? ' · ' + x.detalle.motivo : '') : x.detalle && x.detalle.motivo ? 'Motivo: ' + x.detalle.motivo : x.detalle && x.detalle.nombre_cianbox ? 'Nombre en Cianbox: ' + x.detalle.nombre_cianbox : '') + '</small></div>').join('');
       if (!off) b.innerHTML = '<div class="requests" id="paHL">' + (html || '<p class="micro">Sin modificaciones registradas.</p>') + '</div>'; else b.querySelector('#paHL').insertAdjacentHTML('beforeend', html);
       const old = b.querySelector('#paHMore'); if (old) old.remove();
       if (L.length === 25) { b.insertAdjacentHTML('beforeend', '<button class="btn outline wfull" type="button" id="paHMore" style="margin-top:8px">Cargar más</button>'); b.querySelector('#paHMore').onclick = () => historial(off + 25); }
@@ -895,13 +989,13 @@ async function mount(api, me, host) {
       const MOT = { SIN_CLIENTE: 'sin cliente', SIN_RECIBO: 'sin recibo', SIN_FECHA_RECIBO: 'sin fecha de recibo', FECHA_FUTURA: 'fecha de recibo futura', FECHA_INVALIDA: 'fecha inválida', SIN_DATO_ELECTRONICO: 'sin dato «Electronico»' };
       const desc = [...P1.descartados, ...(prev.descartes || [])], ID = { AMBIGUO: 'varios clientes con ese nombre', SIN_COINCIDENCIA: 'no figura en el padrón' };
       const M = [['Registros encontrados', P1.registros], ['E-CHEQ válidos', prev.validos], ['Cheques físicos (excluidos)', P1.fisicos], ['Clientes', prev.clientes], ['Nuevos antecedentes', prev.nuevos_antecedentes],
-        ['Antecedentes actualizados', prev.antecedentes_actualizados], ['Sin cambio (fecha anterior a la registrada)', prev.sin_cambio_fecha_anterior], ['Registros duplicados', prev.duplicados_archivo + prev.ya_importados],
+        ['Antecedentes actualizados', prev.antecedentes_actualizados], ['Estado actualizado (rechazados / anulados)', prev.estado_actualizado || 0], ['Sin cambio (fecha anterior a la registrada)', prev.sin_cambio_fecha_anterior], ['Registros duplicados', prev.duplicados_archivo + prev.ya_importados],
         ['Registros descartados', desc.length], ['Errores de identificación', prev.errores_identificacion.length]];
       b.innerHTML = '<p class="micro">' + esc(f.name) + ' · fecha del RECIBO, solo cheques electrónicos. Se envían al servidor solo los E-CHEQ (' + P1.echeq.length + ' filas), sin guardar el archivo.</p>' +
         '<div class="tablewrap"><table class="tbl compact" data-pa-preview><tbody>' + M.map(([l, v]) => '<tr><td>' + l + '</td><td style="text-align:right"><b>' + v + '</b></td></tr>').join('') + '</tbody></table></div>' +
         (prev.errores_identificacion.length ? '<div class="note warn" style="margin-top:10px"><b>Quedan pendientes de revisión (no se adivina el cliente):</b><br>' + prev.errores_identificacion.map(x => esc(x.cliente) + ' · ' + (ID[x.motivo] || x.motivo) + ' · ' + x.filas + ' E-CHEQ').join('<br>') + '</div>' : '') +
         (desc.length ? '<p class="micro" style="margin-top:8px">Descartados: ' + desc.slice(0, 12).map(x => 'fila ' + x.fila + ' (' + (MOT[x.motivo] || x.motivo) + ')').join(' · ') + (desc.length > 12 ? '…' : '') + '</p>' : '') +
-        '<p class="micro">La importación es acumulativa: no borra antecedentes por ausencia, no reemplaza una fecha más reciente por una anterior y no levanta suspensiones.</p>' +
+        '<p class="micro">La importación es acumulativa: no borra antecedentes por ausencia, no reemplaza una fecha más reciente por una anterior, no levanta suspensiones y NO renueva vigencias (solo actualiza el promedio).</p>' +
         '<div class="row" style="gap:8px;margin-top:10px"><button class="btn primary" type="button" id="paImpOk"' + (prev.a_guardar ? '' : ' disabled') + '>' + (prev.a_guardar ? 'Confirmar importación (' + prev.a_guardar + ' E-CHEQ nuevos)' : 'Nada nuevo para importar') + '</button><button class="btn outline" type="button" data-close2>Cancelar</button></div>';
       b.querySelector('[data-close2]').onclick = () => { $('#comModal').innerHTML = ''; };
       b.querySelector('#paImpOk').onclick = async e => { e.target.disabled = true;
