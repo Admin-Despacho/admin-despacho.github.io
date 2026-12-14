@@ -13,6 +13,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const hhmm = s => s ? new Date(s).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '—';
 const ST = { PENDIENTE_ATENCION: 'PENDIENTE DE ATENCIÓN', ATENDIDA: 'ATENDIDA', CANCELADA: 'CANCELADA' };
 const nm = s => String(s || '').split(' — ')[0];
+// etapa de una alarma: en las de NUEVA SOLICITUD (circuito titular → Gabriela → Wilfredo) cada turno es una etapa nueva
+const etapa = a => a.id + ':' + (a.circuito ? 'T' + a.circuito.cambia_a_las : a.escalated_at ? 'E' : 'I');
+const titulo = a => a && a.circuito ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE';
 const vis = el => !!el && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 // prioridad 1: bloqueo PIN · prioridad 2: firma / formularios modales críticos (la alarma nunca los tapa)
 const PIN_SEL = '#pinGate';
@@ -73,10 +76,10 @@ function createComAlarm(api, me) {
   }
   // ---------- notificación del sistema cuando la pestaña está oculta (una por alarma y etapa) ----------
   function sysNotify(a) {
-    const key = a.id + ':' + (a.escalated_at ? 'E' : 'I');
+    const key = etapa(a);
     if (S.notified[key] || !document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
     S.notified[key] = true;
-    try { const n = new Notification('APROBACIÓN COMERCIAL URGENTE', { body: (a.sheet_key === 'AUTORIZACION' ? 'Autorización ' : 'Pedido ') + a.order_ref + ' · solicitada por ' + nm(a.raised_by), tag: 'okd-com-alarm-' + a.id, renotify: true, requireInteraction: true });
+    try { const n = new Notification(titulo(a), { body: (a.sheet_key === 'AUTORIZACION' ? 'Autorización ' : 'Pedido ') + a.order_ref + ' · solicitada por ' + nm(a.raised_by), tag: 'okd-com-alarm-' + a.id, renotify: true, requireInteraction: true });
       n.onclick = () => { window.focus(); n.close(); }; } catch (e) { }
   }
   // ---------- pantalla ----------
@@ -122,7 +125,8 @@ function createComAlarm(api, me) {
     const largo = String(a.reason || '').length > 160;
     return '<div class="al-card"><div><b>' + esc(a.number) + '</b> · ' + (a.sheet_key === 'AUTORIZACION' ? 'autorización' : 'pedido') + ' <b>' + esc(a.order_ref) + '</b> · ' + esc(a.client || 'cliente sin identificar') +
       (a.branch ? ' · ' + esc(a.branch === 'SAN_JUAN' ? 'San Juan' : a.branch === 'MONTECASEROS' ? 'Montecaseros' : a.branch) : '') + '</div>' +
-      '<div>Solicita: <b>' + esc(nm(a.raised_by)) + '</b> a las ' + hhmm(a.raised_at) + (a.escalated_at ? ' · <b>ESCALADA</b> a las ' + hhmm(a.escalated_at) + ' a ' + esc((a.escalated_to || []).map(nm).join(' y ')) + ' (sin atender en 3 minutos)' : '') + '</div>' +
+      '<div>Solicita: <b>' + esc(nm(a.raised_by)) + '</b> a las ' + hhmm(a.raised_at) + (a.circuito ? ' · <b>Te toca a vos</b> hasta las ' + hhmm(a.circuito.cambia_a_las) +
+        '; si no la atendés pasa a <b>' + esc(nm(a.circuito.siguiente)) + '</b>' : a.escalated_at ? ' · <b>ESCALADA</b> a las ' + hhmm(a.escalated_at) + ' a ' + esc((a.escalated_to || []).map(nm).join(' y ')) + ' (sin atender en 3 minutos)' : '') + '</div>' +
       // el botón va ANTES del motivo: siempre queda a la vista aunque el motivo sea largo
       '<div class="al-foot"><button type="button" class="al-btn al-main" data-al-attend="' + esc(a.id) + '" data-al-v="' + a.version + '">ATENDER SOLICITUD</button>' +
       '<small>Atender no es aprobar: la decisión se toma en Autorizaciones.</small></div>' +
@@ -166,7 +170,7 @@ function createComAlarm(api, me) {
         '<button type="button" class="al-btn al-main" data-al-expand>VER Y ATENDER</button></div>';
     } else if (ring.length) {
       h += '<div class="al-wrap" role="alertdialog" aria-live="assertive" aria-label="Aprobación comercial urgente" data-al-panel><div class="al-in">' +
-        '<div class="al-head"><div class="al-title">⚠ APROBACIÓN COMERCIAL URGENTE' + (ring.length > 1 ? ' (' + ring.length + ')' : '') + '</div>' +
+        '<div class="al-head"><div class="al-title">⚠ ' + (ring.every(a => a.circuito) ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE') + (ring.length > 1 ? ' (' + ring.length + ')' : '') + '</div>' +
         '<button type="button" class="al-btn al-ghost" data-al-min title="Libera la pantalla; la alarma sigue pendiente (Escape)">MINIMIZAR (sigue pendiente)</button></div>' +
         '<div class="al-list" data-al-list tabindex="-1">' + ring.map(card).join('') + (more ? '<div class="al-card"><b>… y ' + more + ' alarma(s) más pendiente(s)</b>: se muestran al atender estas.</div>' : '') + '</div>' +
         '<div class="al-foot">' + (S.soundBlocked ? '<button type="button" class="al-btn al-main" data-al-sound>🔊 ACTIVAR SONIDO</button><small>El navegador bloquea el sonido hasta que toques la pantalla.</small>' : '') +
@@ -224,7 +228,7 @@ function createComAlarm(api, me) {
       else { items = await api.comMyAlarms() || []; total = items.filter(a => a.status === 'PENDIENTE_ATENCION').length; }
       if (!alive) return;
       // una alarma NUEVA o una nueva ESCALADA vuelve a abrir el aviso aunque se haya minimizado
-      const keys = items.filter(a => a.ring).map(a => a.id + ':' + (a.escalated_at ? 'E' : 'I'));
+      const keys = items.filter(a => a.ring).map(etapa);
       if (keys.some(k => !S.known.has(k))) S.minimized = false;
       S.known = new Set(keys); S.alarms = items; S.total = total; S.lastError = null;
       toasts.observe(items, { complete });

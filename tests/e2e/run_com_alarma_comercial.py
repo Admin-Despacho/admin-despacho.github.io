@@ -45,6 +45,8 @@ async def main():
                 await dp.login(pg, 'admin@okdespacho.demo'); await pg.wait_for_timeout(1000)
                 # destinatarios de PRUEBA: Franco = destinatario configurado (el que usa Despacho y el RESPALDO), Gabriela = escalamiento
                 await pg.evaluate('async()=>{await window.OKD_ONLINE.api.comSetAlarmSettings({initial_user:"u-franco", escalation_users:["u-gabriela"]})}')
+                # 14/12: estas pruebas cubren la URGENCIA MANUAL; la alarma automática de nueva solicitud se apaga aquí (interruptor alarm_new_request) y se prueba aparte en run_com_alarma_nueva.py
+                await pg.evaluate('()=>{const d=JSON.parse(localStorage.getItem("okd_online_demo_v2")); d.com.settings.alarm_new_request=false; localStorage.setItem("okd_online_demo_v2", JSON.stringify(d))}')
                 await relog(pg, 'comercial.montecaseros@okdespacho.demo')
                 fin = await crear(pg, 'e2e-com-fin', 'FINANCIACION'); chq = await crear(pg, 'e2e-com-chq', 'ECHEQ'); fin2 = await crear(pg, 'e2e-com-fin2', 'FINANCIACION'); otra = await crear(pg, 'e2e-com-otra', 'FINANCIACION')
                 # ===== AC-01 · FINANCIACIÓN PROPIA: desde «Mis solicitudes», sin elegir destinatario ni recargar datos =====

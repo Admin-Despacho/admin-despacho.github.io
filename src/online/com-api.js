@@ -351,6 +351,7 @@ export const DemoCom = {
       original_terms: t, current_terms: t, final_terms: null, kpi: kind === 'FINANCIACION' ? this._comKpi(cl.id) : { status: 'NO_APLICA' }, status: 'PENDIENTE', decided_by: null, decided_at: null, decided_as: null, version: 1, op_id: opId || null, created_at: now, updated_at: now };
     c.requests.push(q); this._comEvent(q, 'ENVIADA', null, null, t, me); const n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
     this._comNotify(q, n, ap, 'NUEVA', 'Autorización ' + q.number + ' pendiente', (kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + cl.razon_social);
+    try { this._alarmForRequest(q, me); } catch (e) { (this.db.auditLog = this.db.auditLog || []).push({ actor_id: me.id, action: 'COM_ALARMA_NUEVA_ERROR', after: { solicitud: q.number, error: String(e && e.message || e) }, at: new Date().toISOString() }); }   // nunca bloquea la solicitud
     this._save(); return { id: q.id, number: q.number, status: q.status, approver: this._comName(ap), repeated: false };
   },
   async comDecide(id, version, decision, terms, reason) {
@@ -421,7 +422,30 @@ export const DemoCom = {
   _alarmEvent(a, kind, actor, extra) { (this.db.com.alarmEvents = this.db.com.alarmEvents || []).push({ alarm_id: a.id, kind, actor_id: actor || null, at: new Date().toISOString(), ...(extra || {}) }); },
   _alarmNotify(a, userId, type, title, body, actor) { const c = this.db.com, n = { id: 'an-' + ((c.alarmNotifs || []).length + 1), user_id: userId, type, title, body, at: new Date().toISOString() };
     (c.alarmNotifs = c.alarmNotifs || []).push(n); this._alarmEvent(a, 'NOTIFICADO', actor, { recipient_id: userId, notification_id: n.id, tipo: type }); },
-  _alarmEscalateDue() { const c = this.db.com, now = Date.now(); let n = 0;
+  // ===== ALARMA AUTOMÁTICA EN CIRCUITO al llegar una solicitud (= servidor 20261214000100): titular → Gabriela → Wilfredo, 1 minuto c/u, y vuelve a empezar =====
+  _alarmOk(id) { return !!id && (this.db.users || []).some(u => u.id === id && u.status === 'ACTIVO' && hasPerm(u, 'com.approve')); },
+  _alarmChain(q) { const cfg = this.db.com.alarmCfg || {}, pref = (cfg.request_chain || []).filter(id => this._alarmOk(id));
+    const L = [this._alarmOk(q.assigned_approver_id) ? q.assigned_approver_id : this._alarmInitial(), ...(pref.length ? pref : [...this._alarmEscalation(), this._alarmInitial()])];
+    return L.filter((u, i) => this._alarmOk(u) && L.indexOf(u) === i); },
+  _alarmTurn(a, t) { const k = Math.max(0, Math.floor((t - Date.parse(a.chain_start)) / 1000 / a.chain_step)); return { k, user: a.chain[k % a.chain.length], next: a.chain[(k + 1) % a.chain.length],
+    cambia: new Date(Date.parse(a.chain_start) + (k + 1) * a.chain_step * 1000).toISOString() }; },
+  _alarmText(q) { return 'Autorización ' + q.number + ' · ' + (q.kind === 'ECHEQ' ? 'Aceptación de E-CHEQ' : 'Financiación propia') + ' · ' + q.client.razon_social + ' · tocá para ATENDER'; },
+  _alarmForRequest(q, me) { const c = this.db.com, st = c.settings || {}; if (st.alarm_new_request === false || q.status !== 'PENDIENTE') return null;
+    const ch = this._alarmChain(q); if (!ch.length) return null; c.alarms = c.alarms || [];
+    const step = st.alarm_request_step_seconds || 60, now = new Date().toISOString();
+    let a = c.alarms.find(x => x.request_id === q.id && x.status === 'PENDIENTE_ATENCION');
+    if (a) { Object.assign(a, { chain: ch, chain_start: now, chain_step: step, chain_turn: 0, initial_user: ch[0], escalated_to: ch.slice(1), escalated_at: a.escalated_at || now }); a.version++; this._alarmEvent(a, 'CIRCUITO_REINICIADO', me.id, { circuito: ch }); }
+    else { a = { id: 'alr-' + (c.alarms.length + 1), number: 'ALR-' + String(c.alarms.length + 1).padStart(6, '0'), order_ref: q.number, sheet_key: 'AUTORIZACION', request_id: q.id,
+      branch: q.branch || q.cartera_label, client_name: q.client.razon_social, client_cuit: q.client.cuit, client_source: 'SOLICITUD_COMERCIAL', reason: 'Nueva solicitud comercial: revisarla y aprobarla o rechazarla.', raised_by: me.id,
+      raised_at: now, initial_user: ch[0], escalate_at: now, escalated_at: now, escalated_to: ch.slice(1), chain: ch, chain_start: now, chain_step: step, chain_turn: 0, status: 'PENDIENTE_ATENCION', attended_by: null, attended_at: null, op_id: 'AUTO:' + q.id, version: 1 };
+      c.alarms.push(a); this._alarmEvent(a, 'CREADA', me.id, { origen: 'NUEVA', solicitud: q.number, automatica: true, circuito: ch }); }
+    this._alarmNotify(a, ch[0], 'COM_ALARMA', 'NUEVA SOLICITUD COMERCIAL', this._alarmText(q), me.id); return a; },
+  _alarmRotateDue() { const c = this.db.com, t = Date.now(); let n = 0;
+    (c.alarms || []).filter(a => a.status === 'PENDIENTE_ATENCION' && a.chain && this._alarmTurn(a, t).k > (a.chain_turn || 0)).forEach(a => { const tu = this._alarmTurn(a, t), q = c.requests.find(x => x.id === a.request_id);
+      a.chain_turn = tu.k; a.version++; this._alarmEvent(a, 'TURNO', null, { recipient_id: tu.user, turno: tu.k + 1 });
+      this._alarmNotify(a, tu.user, 'COM_ALARMA', tu.k >= a.chain.length ? 'NUEVA SOLICITUD COMERCIAL · SIN ATENDER' : 'NUEVA SOLICITUD COMERCIAL', q ? this._alarmText(q) : 'Autorización ' + a.order_ref, null); n++; });
+    return n; },
+  _alarmEscalateDue() { const c = this.db.com, now = Date.now(); let n = this._alarmRotateDue();
     (c.alarms || []).filter(a => a.status === 'PENDIENTE_ATENCION' && !a.escalated_at && Date.parse(a.escalate_at) <= now).forEach(a => {
       a.escalated_at = new Date().toISOString(); a.escalated_to = this._alarmEscalation().filter(x => x !== a.initial_user); a.version++;
       if (!a.escalated_to.length) {   // sin ampliación: error registrado, aviso a Wilfredo y a quien la pidió; la alarma SIGUE pendiente
@@ -434,7 +458,8 @@ export const DemoCom = {
     branch: a.branch, reason: a.reason, raised_by: lab(a.raised_by), raised_at: a.raised_at, initial_user: lab(a.initial_user), escalate_at: a.escalate_at, escalated_at: a.escalated_at,
     escalated_to: (a.escalated_to || []).map(lab), status: a.status, attended_by: lab(a.attended_by), attended_at: a.attended_at, seconds_to_attend: a.seconds_to_attend, version: a.version,
     request: a.request_id ? (() => { const q = this.db.com.requests.find(x => x.id === a.request_id); return q ? { id: q.id, number: q.number, status: q.status } : null; })() : null,
-    ring: a.status === 'PENDIENTE_ATENCION' && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && hasPerm(me, 'com.approve'),
+    ring: a.status === 'PENDIENTE_ATENCION' && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && hasPerm(me, 'com.approve') && (!a.chain || this._alarmTurn(a, Date.now()).user === me.id),
+    circuito: a.chain ? (() => { const tu = this._alarmTurn(a, Date.now()); return { turno: lab(tu.user), siguiente: lab(tu.next), segundos: a.chain_step, cambia_a_las: tu.cambia, nueva_solicitud: true }; })() : null,
     can_attend: a.status === 'PENDIENTE_ATENCION' && !!this._alarmRole(a, me) && this._alarmRole(a, me) !== 'SOLICITANTE' }; },
   // ALARMA URGENTE DESDE LA SOLICITUD (= servidor 001300): sesión/rol → idempotencia → solicitud → PENDIENTE → motivo → UNA activa por solicitud → alta
   async comAlarmRaiseRequest(requestId, reason, opId) {

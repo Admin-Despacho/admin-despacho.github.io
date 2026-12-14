@@ -49,6 +49,8 @@ async def main():
                 await pg.goto(f'http://127.0.0.1:{dp.PORT}/'); await pg.evaluate('()=>localStorage.clear()')
                 await dp.login(pg, 'admin@okdespacho.demo'); await pg.wait_for_timeout(1000)
                 await pg.evaluate('async()=>{await window.OKD_ONLINE.api.comSetAlarmSettings({initial_user:"u-wilfredo", escalation_users:["u-franco","u-gabriela"]})}')
+                # 14/12: estas pruebas cubren la URGENCIA MANUAL; la alarma automática de nueva solicitud se apaga aquí (interruptor alarm_new_request) y se prueba aparte en run_com_alarma_nueva.py
+                await pg.evaluate('()=>{const d=JSON.parse(localStorage.getItem("okd_online_demo_v2")); d.com.settings.alarm_new_request=false; localStorage.setItem("okd_online_demo_v2", JSON.stringify(d))}')
                 await relog(pg, 'comercial.montecaseros@okdespacho.demo')
                 s1 = await nueva(pg, 'e2e-sol-1'); s2 = await nueva(pg, 'e2e-sol-2'); s3 = await nueva(pg, 'e2e-sol-3'); s4 = await nueva(pg, 'e2e-sol-4')
                 await relog(pg, 'operario@okdespacho.demo')

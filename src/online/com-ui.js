@@ -652,6 +652,10 @@ async function mount(api, me, host) {
   const quien = al => esc(String(al.raised_by || '').split(' — ')[0]) + (al.raised_by_role ? ' (' + ROL[al.raised_by_role] + ')' : '');
   function urgStatusHtml(al) {
     if (!al) return '';
+    // alarma AUTOMÁTICA de nueva solicitud (14/12): nace con el circuito armado (escalated_at = raised_at) y suena por turnos de 1 minuto
+    const auto = al.escalated_at && al.escalated_at === al.raised_at;
+    if (al.status === 'PENDIENTE_ATENCION' && auto) return '<div class="note warn" data-urg-estado="PENDIENTE" data-urg-auto><b>Alarma automática · Pendiente de atención</b> · ' + esc(al.number) + ' · desde el ' + hm(al.raised_at) +
+      '<br><small>Suena por turnos de 1 minuto: aprobador titular → Gabriela → Wilfredo, y vuelve a empezar hasta que alguien la atienda.</small>' + urgDelivery(al.delivery) + '</div>';
     if (al.status === 'PENDIENTE_ATENCION') return '<div class="note warn" data-urg-estado="PENDIENTE"><b>Alarma enviada · Pendiente de atención</b> · ' + esc(al.number) + ' · pedida por <b>' + quien(al) + '</b> el ' + hm(al.raised_at) +
       (al.escalated_at ? ' · <b>ESCALADA</b> el ' + hm(al.escalated_at) : '') + urgDelivery(al.delivery) + '</div>';
     if (al.status === 'ATENDIDA') return '<div class="note ok" data-urg-estado="ATENDIDA"><b>Alarma atendida</b> · ' + esc(al.number) + ' · por <b>' + esc(al.attended_by || '') + '</b> el ' + hm(al.attended_at) +
