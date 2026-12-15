@@ -1,4 +1,4 @@
-import { usdLabel, parseRate } from './com-usd.js';
+import { usdLabel } from './com-usd.js';
 // AUTORIZACIONES COMERCIALES · detalle, seguimiento y trazabilidad con el DISEÑO APROBADO (OK_DESPACHO_PROPUESTA_AUTORIZACIONES.html).
 // Solo PRESENTACIÓN: no calcula ni modifica condiciones, cuotas, vencimientos ni permisos. Muestra exclusivamente lo que el servidor devuelve
 // (estado, línea de tiempo registrada, calendario GUARDADO). Clases propias «az-…» para no chocar con las globales de la app (.card b, .step).
@@ -270,8 +270,8 @@ export function detailView(r, opts = {}) {
   return '<div class="az" data-az-id="' + esc(r.id) + '" data-az-status="' + esc(r.status) + '">' +
     '<div class="sectionhead az-head"><div class="az-headtxt"><span class="eyebrow">' + requestNumber(r) + ' · ' + esc(TYPE[r.kind] || r.kind) + '</span><h2>' + esc(r.client && r.client.razon_social) + '</h2><p class="az-mini">' + esc(origin(r)) + '</p></div>' + pill(r) + '</div>' +
     (opts.urgent ? '<div class="urgentslot" id="rUrgent" data-rid="' + esc(r.id) + '"></div>' : '') +
-    '<div class="az-amounts">' + (!r.original_terms && ['APROBADA_MOD', 'DEVUELTA'].includes(r.status) ? '' : '<div><span>Importe solicitado</span><b>' + moneyAR(o.amount) + '</b></div>') + (ok ? '<div class="az-amt-ok"><span>Importe autorizado</span><b>' + moneyAR(t.amount) + '</b></div>' : r.status === 'DEVUELTA' ? '<div class="az-amt-ret"><span>Importe propuesto (no autorizado)</span><b>' + moneyAR(t.amount) + '</b></div>' : '') + '</div>' +
-    (r.usd_ars && o.amount && r.original_terms ? '<p class="az-mini">Solicitado · '+usdLabel(o.amount,r.usd_ars)+(ok && t.amount!==o.amount?' · Autorizado · '+usdLabel(t.amount,r.usd_ars):'')+'</p>':'') +
+    '<div class="az-amounts">' + (!r.original_terms && ['APROBADA_MOD', 'DEVUELTA'].includes(r.status) ? '' : '<div><span>Importe solicitado</span><b>' + moneyAR(o.amount) + '</b>' + fxDetail(r,o.amount) + '</div>') + (ok ? '<div class="az-amt-ok"><span>Importe autorizado</span><b>' + moneyAR(t.amount) + '</b>' + fxDetail(r,t.amount) + '</div>' : r.status === 'DEVUELTA' ? '<div class="az-amt-ret"><span>Importe propuesto (no autorizado)</span><b>' + moneyAR(t.amount) + '</b>' + fxDetail(r,t.amount) + '</div>' : '') + '</div>' +
+
     statusBlock(r) + stepper(r) + (opts.sync ? '<p class="az-sync" data-az-sync>' + opts.sync + '</p>' : '') +
     '<div class="az-section">Detalle de la solicitud</div><div class="az-fields">' +
     field('Pedido', esc(r.order_ref || 'No informado')) + field('Origen', esc(origin(r))) +
@@ -327,4 +327,9 @@ export function requestNumber(r) {
     return '<s>' + number + '</s> · Prueba Administración';
   }
   return number;
+}
+
+function fxDetail(r,amount) {
+  if (r.kind !== 'FINANCIACION' || !r.usd_ars || !Number(amount)) return '';
+  return '<small style="display:block;color:var(--teal);font-size:14px;font-weight:800">' + usdLabel(amount,r.usd_ars) + '</small>';
 }

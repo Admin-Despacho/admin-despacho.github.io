@@ -175,7 +175,7 @@ export function kpiBox(k, amount, compact) {
 function requestList(arr, sel, meId) {
   return arr.map(r => '<button type="button" class="request az-req ' + (sel === r.id ? 'active' : '') + '" data-select="' + esc(r.id) + '" data-st="' + esc(r.status) + '"' + (sel === r.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '><div class="row between"><b>' + requestNumber(r) + (r.order_ref ? ' · ' + esc(r.order_ref) : '') + '</b>' + pill(r) + '</div>' +
     '<small>' + esc(r.client.razon_social) + ' · ' + esc(origin(r)) + (meId && r.assigned_approver_id && r.assigned_approver_id !== meId && r.status === 'PENDIENTE' ? ' · asignada a ' + esc(String(r.assigned_approver || '').split(' — ')[0]) : '') + (r.status === 'REVISION' && r.review ? ' · revisa ' + esc(String(r.review.by || '').split(' — ')[0]) : '') + '</small>' +
-    '<div class="row between"><div class="amount">' + moneyAR((r.final_terms || r.current_terms || {}).amount) + '</div><span class="micro">' + esc(TYPE[r.kind]) + '</span></div>' +
+    '<div class="row between"><div class="amount">' + moneyAR((r.final_terms || r.current_terms || {}).amount) + fxInfo(r,(r.final_terms || r.current_terms || {}).amount) + '</div><span class="micro">' + esc(TYPE[r.kind]) + '</span></div>' +
     (r.status === 'PENDIENTE' && pendingSince(r) ? '<small class="az-reqwait">◷ En espera hace <span data-wait-since="' + esc(pendingSince(r)) + '">' + fmtElapsed(Date.now() - Date.parse(pendingSince(r))) + '</span></small>' : '') +
     (r.status === 'REVISION' && revSince(r) ? '<small class="az-reqwait">◷ En revisión comercial hace <span data-wait-since="' + esc(revSince(r)) + '">' + fmtElapsed(Date.now() - Date.parse(revSince(r))) + '</span></small>' : '') + '</button>').join('') || '<div class="note">Sin solicitudes para este filtro.</div>';
 }
@@ -374,7 +374,7 @@ async function mount(api, me, host) {
       (st.type === 'ECHEQ' ? '<div id="cPre" class="spanall" aria-live="polite">' + (st.client ? '<p class="micro">Consultando pre-aprobación…</p>' : '<p class="micro">Elegí un cliente para ver si tiene pre-aprobación de E-CHEQ vigente.</p>') + '</div>' : '') +
       '<div class="field"><span>' + (a && a.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL') + '</span><div class="input" style="background:var(--soft)">' + esc(a ? (a.channel === 'CARTERA' ? 'Cartera · ' + (a.cartera_label || '') : a.branch === 'SAN_JUAN' ? 'San Juan' : 'Montecaseros') : '—') + '</div></div>' +
       '<div class="field"><span>RESPONSABLE DE APROBACIÓN</span><div class="input" style="background:var(--soft)"><b>' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : '—') + '</b><small style="display:block;color:var(--mut)">Asignación automática</small></div></div>' +
-      '<label class="field"><span>IMPORTE SOLICITADO (ARS)</span><input class="input" id="cAmount" inputmode="decimal" placeholder="Ej.: 2750000 o 597986,25"><small id="usdLive" style="color:var(--teal);font-weight:800" aria-live="polite"></small></label>' +
+      '<label class="field"><span>IMPORTE SOLICITADO (ARS)</span><input class="input" id="cAmount" inputmode="decimal" placeholder="Ej.: 2750000 o 597986,25">' + (st.type==='FINANCIACION'?'<small id="usdLive" style="color:var(--teal);font-weight:800" aria-live="polite"></small>':'') + '</label>' +
       (st.type === 'FINANCIACION' ? calForm('c', { k: 1, freq: '', first: '', base: arDate() })
         : '<label class="field"><span>VENCIMIENTO DEL E-CHEQ</span><input class="input" type="date" id="cDue" min="' + today + '" max="' + addDays(today, s.cheq_max_days) + '"></label><label class="field"><span>EMISOR (vacío = el mismo cliente)</span><input class="input" id="cIssuer" placeholder="Nombre del emisor"></label><label class="field"><span>CUIT DEL EMISOR</span><input class="input" id="cIssuerCuit" inputmode="numeric" placeholder="Opcional"></label>') +
       '<label class="field spanall"><span>OBSERVACIONES (opcional)</span><textarea class="input" id="cNotes" rows="2" maxlength="600" placeholder="Información adicional para quien autoriza"></textarea></label></div>' +
@@ -486,7 +486,7 @@ async function mount(api, me, host) {
       '<div class="hist-list" id="hList">' + (H.items.length ? H.items.map(x => '<button type="button" class="hist-item" data-hid="' + esc(x.id) + '">' +
         '<div class="hist-top"><b>' + requestNumber(x) + '</b> ' + pill(x.status) + '</div>' +
         '<div class="hist-cli">' + esc(x.client || '—') + '</div>' +
-        '<div class="hist-meta">Pedido ' + esc(x.order_ref || '—') + ' · ' + (x.kind === 'ECHEQ' ? 'E-cheq' : 'Financiación') + ' · ' + money(x.amount) + '</div>' +
+        '<div class="hist-meta">Pedido ' + esc(x.order_ref || '—') + ' · ' + (x.kind === 'ECHEQ' ? 'E-cheq' : 'Financiación') + ' · ' + money(x.amount) + fxInfo(x,x.amount) + '</div>' +
         '<div class="hist-meta">Creada ' + when(x.created_at) + ' · Aprobador: ' + esc(String(x.assigned_approver || '—').split(' — ')[0]) + ' · Últ. modificación ' + when(x.updated_at) + '</div></button>').join('')
         : (H.err ? '' : '<p class="micro">Sin solicitudes para estos filtros.</p>')) + '</div>' +
       (H.has_more ? '<button class="btn outline wfull" type="button" id="hMore" style="margin-top:10px">Cargar más</button>' : '');
@@ -610,7 +610,7 @@ async function mount(api, me, host) {
   }
   function revModal(r, title, body, label, cls, go) {
     $('#comModal').innerHTML = '<div class="modalbg"><div class="modal" data-dec-for="' + esc(r.id) + '" data-dec-version="' + esc(r.version) + '" data-dec-status="REVISION"><div class="sectionhead"><h2>' + title + ' · ' + esc(r.number) + '</h2><button class="btn outline" type="button" data-close>✕</button></div>' +
-      '<p>' + money((r.current_terms || {}).amount) + ' · ' + terms(r.kind, r.current_terms || {}) + '</p>' + body + '<button class="btn ' + cls + ' wfull" type="button" id="rvGo">' + label + '</button></div></div>';
+      '<p>' + moneyAR((r.current_terms || {}).amount) + fxInfo(r,(r.current_terms || {}).amount) + ' · ' + terms(r.kind, r.current_terms || {}) + '</p>' + body + '<button class="btn ' + cls + ' wfull" type="button" id="rvGo">' + label + '</button></div></div>';
     $('[data-close]').onclick = () => { $('#comModal').innerHTML = ''; tick(); };
     $('#rvGo').onclick = async () => { if ($('#comModal [data-dec-stale]')) { toast('La solicitud cambió en el servidor. Cerrá esta ventana.', true); return; } const b = $('#rvGo'); b.disabled = true;
       try { await go(); $('#comModal').innerHTML = ''; await after(); }
@@ -647,7 +647,7 @@ async function mount(api, me, host) {
     const box = $('[data-rv-fix]'); if (!box) return; box.addEventListener('input', () => box.setAttribute('data-dirty', '1'));
     const amt = () => parseImporte($('#vAmount').value); let cal = null;
     const upd = r.kind === 'FINANCIACION' && $('#vSched') ? calWire('v', arDate(r.created_at), amt, c => { cal = c; $('#vSend').disabled = !c.ok; $('#vSend').title = c.ok ? '' : c.error.message; }) : null;
-    if (upd) { $('#vAmount').oninput = upd; upd(); }
+    if (upd) { $('#vAmount').oninput = () => { upd(); fxEdit($('#vAmount'),r,amt()); }; $('#vAmount').oninput(); }
     $('#vSend').onclick = async () => {
       const amount = amt(); if (!amount) { toast('Ingresá el importe.', true); return; }
       if (r.kind === 'FINANCIACION' && !(cal && cal.ok)) { toast(cal ? cal.error.message : 'Completá el calendario de pago.', true); return; }
@@ -699,7 +699,7 @@ async function mount(api, me, host) {
     if (change && r.kind === 'FINANCIACION') {   // el aprobador edita el MISMO calendario; límite desde la creación ORIGINAL (fecha argentina)
       const dAmt = () => Number(String($('#dAmount').value).replace(/\D/g, '')) || 0;
       const dUpd = calWire('d', arDate(r.created_at), dAmt, c => { const stale = !!$('#comModal [data-dec-stale]'); $('#dGo').disabled = stale || !c.ok; $('#dGo').title = stale ? 'La solicitud cambió en el servidor. Cerrá esta ventana.' : c.ok ? '' : c.error.message; });
-      $('#dAmount').oninput = dUpd; dUpd();
+      $('#dAmount').oninput = () => { dUpd(); fxEdit($('#dAmount'),r,dAmt()); }; $('#dAmount').oninput();
     }
     $('#dGo').onclick = async () => {
       if ($('#comModal [data-dec-stale]')) { toast('La solicitud cambió en el servidor. Cerrá esta ventana.', true); return; }
@@ -1174,4 +1174,15 @@ async function mount(api, me, host) {
   window.addEventListener('online', onOnline); window.addEventListener('offline', onOffline); document.addEventListener('visibilitychange', onVisible);
   timer = setInterval(() => { if (!alive()) { dispose(); return; } tick(); }, 20000);   // MISMO intervalo de 20 s de siempre
   return { render, state: st };
+}
+
+function fxInfo(r,amount) {
+  if (r.kind !== 'FINANCIACION' || !r.usd_ars || !Number(amount)) return '';
+  return '<small style="display:block;color:var(--teal);font-size:13px;font-weight:800">' + usdLabel(amount,r.usd_ars).split(' · ')[0] + '</small>';
+}
+function fxEdit(el,r,amount) {
+  if (r.kind !== 'FINANCIACION' || !r.usd_ars) return;
+  let label=el.parentElement.querySelector('[data-usd-edit]');
+  if (!label) { label=document.createElement('small'); label.dataset.usdEdit=''; el.after(label); }
+  label.textContent=usdLabel(amount,r.usd_ars);
 }
