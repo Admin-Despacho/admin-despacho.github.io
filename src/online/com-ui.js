@@ -608,7 +608,7 @@ async function mount(api, me, host) {
     host.querySelectorAll('[data-rv]').forEach(b => b.onclick = () => revDecide(r, b.dataset.rv, after));
     const tk = host.querySelector('[data-rv-take]'); if (tk) tk.onclick = () => revTake(r, after);
   }
-  function revModal(r, title, body, label, cls, go) {
+  function revModal(r, title, body, label, cls, go, after) {
     $('#comModal').innerHTML = '<div class="modalbg"><div class="modal" data-dec-for="' + esc(r.id) + '" data-dec-version="' + esc(r.version) + '" data-dec-status="REVISION"><div class="sectionhead"><h2>' + title + ' · ' + esc(r.number) + '</h2><button class="btn outline" type="button" data-close>✕</button></div>' +
       '<p>' + moneyAR((r.current_terms || {}).amount) + fxInfo(r,(r.current_terms || {}).amount) + ' · ' + terms(r.kind, r.current_terms || {}) + '</p>' + body + '<button class="btn ' + cls + ' wfull" type="button" id="rvGo">' + label + '</button></div></div>';
     $('[data-close]').onclick = () => { $('#comModal').innerHTML = ''; tick(); };
@@ -623,12 +623,12 @@ async function mount(api, me, host) {
       (dec === 'RECHAZAR' ? '<p class="micro">Finaliza la solicitud. Si el comercial la necesita, deberá generar una nueva.</p>' : dec === 'APROBAR' ? '<p class="micro">Pasa al aprobador administrativo con sus horarios, reemplazos y alarmas. No habilita el despacho.</p>' : ''), T[3], T[2],
       async () => { const why = $('#rvReason').value.trim(); if (dec !== 'APROBAR' && why.length < 5) throw new Error('Indicá el motivo.');
         const x = await api.comReviewDecide(r.id, r.version, dec, why || null);
-        toast(dec === 'APROBAR' ? 'Revisión aprobada: ' + r.number + ' pasó a Administración' + (x && x.approver ? ' (' + String(x.approver).split(' — ')[0] + ')' : '') + '.' : dec === 'DEVOLVER' ? 'Devuelta al comercial para modificar.' : 'Solicitud rechazada definitivamente.'); });
+        toast(dec === 'APROBAR' ? 'Revisión aprobada: ' + r.number + ' pasó a Administración' + (x && x.approver ? ' (' + String(x.approver).split(' — ')[0] + ')' : '') + '.' : dec === 'DEVOLVER' ? 'Devuelta al comercial para modificar.' : 'Solicitud rechazada definitivamente.'); }, after);
   }
   function revTake(r, after) {
     revModal(r, 'Intervenir la revisión comercial', '<div class="note warn">La solicitud deja la revisión de <b>' + esc(String((r.review && r.review.by) || '—').split(' — ')[0]) + '</b>, se cancela su alarma y pasa al circuito administrativo. Queda registrado en la auditoría.</div>' +
       '<label class="field"><span>MOTIVO DE LA INTERVENCIÓN (obligatorio)</span><textarea class="input" id="rvReason" rows="2" maxlength="400"></textarea></label>', 'Intervenir y tomar la solicitud', 'primary',
-      async () => { const why = $('#rvReason').value.trim(); if (why.length < 5) throw new Error('Indicá el motivo de la intervención.'); await api.comReviewTakeover(r.id, r.version, why); toast('Intervención registrada: ' + r.number + ' pasó a Administración.'); });
+      async () => { const why = $('#rvReason').value.trim(); if (why.length < 5) throw new Error('Indicá el motivo de la intervención.'); await api.comReviewTakeover(r.id, r.version, why); toast('Intervención registrada: ' + r.number + ' pasó a Administración.'); }, after);
   }
   // el COMERCIAL corrige la MISMA solicitud (mismo número) y la reenvía a revisión: los datos vienen cargados, solo cambia lo pedido
   function correctionHtml(r) {
