@@ -15,7 +15,7 @@ const ST = { PENDIENTE_ATENCION: 'PENDIENTE DE ATENCIÓN', ATENDIDA: 'ATENDIDA',
 const nm = s => String(s || '').split(' — ')[0];
 // etapa de una alarma: en las de NUEVA SOLICITUD (circuito titular → Gabriela → Wilfredo) cada turno es una etapa nueva
 const etapa = a => a.id + ':' + (a.circuito ? 'T' + a.circuito.cambia_a_las : a.escalated_at ? 'E' : 'I');
-const titulo = a => a && a.circuito ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE';
+const titulo = a => a && a.revision_comercial ? 'REVISIÓN COMERCIAL · NUEVA SOLICITUD' : a && a.circuito ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE';   // 15/12: etapa de revisión comercial
 const vis = el => !!el && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 // prioridad 1: bloqueo PIN · prioridad 2: firma / formularios modales críticos (la alarma nunca los tapa)
 const PIN_SEL = '#pinGate';
@@ -126,7 +126,7 @@ function createComAlarm(api, me) {
     return '<div class="al-card"><div><b>' + esc(a.number) + '</b> · ' + (a.sheet_key === 'AUTORIZACION' ? 'autorización' : 'pedido') + ' <b>' + esc(a.order_ref) + '</b> · ' + esc(a.client || 'cliente sin identificar') +
       (a.branch ? ' · ' + esc(a.branch === 'SAN_JUAN' ? 'San Juan' : a.branch === 'MONTECASEROS' ? 'Montecaseros' : a.branch) : '') + '</div>' +
       '<div>Solicita: <b>' + esc(nm(a.raised_by)) + '</b> a las ' + hhmm(a.raised_at) + (a.circuito ? ' · <b>Te toca a vos</b> hasta las ' + hhmm(a.circuito.cambia_a_las) +
-        '; si no la atendés pasa a <b>' + esc(nm(a.circuito.siguiente)) + '</b>' : a.escalated_at ? ' · <b>ESCALADA</b> a las ' + hhmm(a.escalated_at) + ' a ' + esc((a.escalated_to || []).map(nm).join(' y ')) + ' (sin atender en 3 minutos)' : '') + '</div>' +
+        '; si no la atendés pasa a <b>' + esc(nm(a.circuito.siguiente)) + '</b>' : a.revision_comercial ? ' · <b>Revisión comercial</b>: suena solo para vos (no escala)' : a.escalated_at ? ' · <b>ESCALADA</b> a las ' + hhmm(a.escalated_at) + ' a ' + esc((a.escalated_to || []).map(nm).join(' y ')) + ' (sin atender en 3 minutos)' : '') + '</div>' +
       // el botón va ANTES del motivo: siempre queda a la vista aunque el motivo sea largo
       '<div class="al-foot"><button type="button" class="al-btn al-main" data-al-attend="' + esc(a.id) + '" data-al-v="' + a.version + '">ATENDER SOLICITUD</button>' +
       '<small>Atender no es aprobar: la decisión se toma en Autorizaciones.</small></div>' +
@@ -170,7 +170,7 @@ function createComAlarm(api, me) {
         '<button type="button" class="al-btn al-main" data-al-expand>VER Y ATENDER</button></div>';
     } else if (ring.length) {
       h += '<div class="al-wrap" role="alertdialog" aria-live="assertive" aria-label="Aprobación comercial urgente" data-al-panel><div class="al-in">' +
-        '<div class="al-head"><div class="al-title">⚠ ' + (ring.every(a => a.circuito) ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE') + (ring.length > 1 ? ' (' + ring.length + ')' : '') + '</div>' +
+        '<div class="al-head"><div class="al-title">⚠ ' + (ring.every(a => a.revision_comercial) ? 'REVISIÓN COMERCIAL · NUEVA SOLICITUD' : ring.every(a => a.circuito || a.revision_comercial) ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE') + (ring.length > 1 ? ' (' + ring.length + ')' : '') + '</div>' +
         '<button type="button" class="al-btn al-ghost" data-al-min title="Libera la pantalla; la alarma sigue pendiente (Escape)">MINIMIZAR (sigue pendiente)</button></div>' +
         '<div class="al-list" data-al-list tabindex="-1">' + ring.map(card).join('') + (more ? '<div class="al-card"><b>… y ' + more + ' alarma(s) más pendiente(s)</b>: se muestran al atender estas.</div>' : '') + '</div>' +
         '<div class="al-foot">' + (S.soundBlocked ? '<button type="button" class="al-btn al-main" data-al-sound>🔊 ACTIVAR SONIDO</button><small>El navegador bloquea el sonido hasta que toques la pantalla.</small>' : '') +
@@ -185,7 +185,7 @@ function createComAlarm(api, me) {
     if (!S.suppressed && (mine.length || tl.length || msgHtml)) {
       h += '<div class="al-stack' + (ring.length && S.minimized ? ' al-up' : '') + '" data-al-stack>' + msgHtml +
         (mine.length ? '<div role="status" class="al-mine" data-al-mine>' + mine.slice(0, 3).map(a => '<div><b>' + esc(a.number) + '</b> · ' + (a.sheet_key === 'AUTORIZACION' ? 'autorización ' : 'pedido ') + esc(a.order_ref) + ' · <b>' + esc(ST[a.status] || a.status) + '</b>' +
-          (a.escalated_at ? ' · ESCALADA a las ' + hhmm(a.escalated_at) : '') + '</div>').join('') + '</div>' : '') +
+          (a.revision_comercial ? ' · REVISIÓN COMERCIAL (no escala)' : a.escalated_at ? ' · ESCALADA a las ' + hhmm(a.escalated_at) : '') + '</div>').join('') + '</div>' : '') +
         tl.map(a => '<div role="status" aria-live="polite" class="al-toast' + (a.status === 'ATENDIDA' ? '' : ' al-cancel') + '" data-al-toast="' + esc(a.id) + '"><div>✓ <b>' + esc(a.number) + '</b> · ' +
           (a.sheet_key === 'AUTORIZACION' ? 'autorización ' : 'pedido ') + esc(a.order_ref) + ' · <b>' + esc(a.status === 'NO_PENDIENTE' ? 'YA NO ESTÁ PENDIENTE' : (ST[a.status] || a.status)) + '</b>' +
           (a.status === 'ATENDIDA' ? ' por ' + esc(nm(a.attended_by)) + ' a las ' + hhmm(a.attended_at) + (nm(a.attended_by) === String(me.full_name || '') ? '<br><small>La decisión se toma en Autorizaciones comerciales.</small>' : '') : '') +

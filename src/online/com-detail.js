@@ -25,21 +25,35 @@ export const STATE = {
   APROBADA_MOD: { cls: 'changed', label: 'Aprobada con modificaciones', icon: '✓' },
   DEVUELTA: { cls: 'returned', label: 'Devuelta a Comercial', icon: '↩' },
   RECHAZADA: { cls: 'rejected', label: 'Rechazada', icon: '✕' },
-  CANCELADA: { cls: 'neutral', label: 'Retirada por Comercial', icon: '⊘' }
+  CANCELADA: { cls: 'neutral', label: 'Retirada por Comercial', icon: '⊘' },
+  // 15/12 · revisión comercial previa a Administración
+  REVISION: { cls: 'pending', label: 'Pendiente de revisión comercial', icon: '◷' },
+  DEVUELTA_REVISION: { cls: 'returned', label: 'Modificaciones solicitadas', icon: '↩' },
+  PENDIENTE_REVISADA: { cls: 'pending', label: 'Revisada · pendiente de Administración', icon: '◷' }
 };
 const stOf = s => STATE[s] || { cls: 'neutral', label: String(s || '—'), icon: '•' };
-export const pill = s => { const x = stOf(s); return '<span class="pill ' + x.cls + '" data-estado="' + esc(s) + '"><i class="az-ico" aria-hidden="true">' + x.icon + '</i>' + esc(x.label) + '</span>'; };
+// estado a mostrar: con la revisión comercial, «pendiente» distingue si ya pasó por la revisión (aprobada por el revisor)
+export const stateKey = r => !r || typeof r !== 'object' ? r : r.status === 'PENDIENTE' && r.review && r.review.state === 'APROBADA' ? 'PENDIENTE_REVISADA' : r.status;
+export const pill = v => { const s = stateKey(v), x = stOf(s); return '<span class="pill ' + x.cls + '" data-estado="' + esc(s) + '"><i class="az-ico" aria-hidden="true">' + x.icon + '</i>' + esc(x.label) + '</span>'; };
 
 export const EV = { ENVIADA: 'Solicitud enviada a Administración', PENDIENTE: 'Pendiente de aprobación', APROBADA: 'Solicitud aprobada', APROBADA_CON_MODIFICACIONES: 'Aprobada con modificaciones',
-  RECHAZADA: 'Solicitud rechazada', DEVUELTA_CON_MODIFICACIONES: 'Devuelta con modificaciones (no es aprobación)', CAMBIOS_ACEPTADOS_REENVIADA: 'Comercial aceptó los cambios y reenvió', RETIRADA_POR_COMERCIAL: 'Retirada por Comercial' };
-const RESOLVING = ['APROBADA', 'APROBADA_CON_MODIFICACIONES', 'RECHAZADA', 'DEVUELTA_CON_MODIFICACIONES', 'RETIRADA_POR_COMERCIAL'];
-const EV_TONE = { APROBADA: 'ok', APROBADA_CON_MODIFICACIONES: 'changed', RECHAZADA: 'no', DEVUELTA_CON_MODIFICACIONES: 'returned', RETIRADA_POR_COMERCIAL: 'neutral' };
+  RECHAZADA: 'Solicitud rechazada', DEVUELTA_CON_MODIFICACIONES: 'Devuelta con modificaciones (no es aprobación)', CAMBIOS_ACEPTADOS_REENVIADA: 'Comercial aceptó los cambios y reenvió', RETIRADA_POR_COMERCIAL: 'Retirada por Comercial',
+  REVISION_PENDIENTE: 'Pendiente de revisión comercial', REVISION_APROBADA: 'Revisión comercial aprobada · enviada a Administración', REVISION_DEVUELTA: 'Revisión comercial: modificaciones solicitadas',
+  REVISION_REENVIADA: 'Comercial corrigió y reenvió a revisión', REVISION_RECHAZADA: 'Rechazada en la revisión comercial', REVISION_INTERVENIDA: 'Administración intervino la revisión comercial',
+  REVISION_OMITIDA: 'Revisión comercial omitida · pasa a Administración', REVISION_NO_APLICA: 'Sin revisión comercial · pasa directo a Administración', REVISION_REASIGNADA: 'Revisión comercial reasignada',
+  REVISION_CORREGIDA: 'Comercial corrigió la solicitud', REVISION_DEVUELTA_CONVERTIDA: 'Devolución pasada al circuito anterior', ASIGNADA_POR_HORARIO: 'Asignada por horario' };
+// con la revisión comercial, «Solicitud enviada» ya no va directo a Administración
+const evLabel = (r, k) => k === 'ENVIADA' && r && r.review && !/^NO_APLICA/.test(r.review.state || '') ? 'Solicitud enviada a revisión comercial' : (EV[k] || k);
+const RESOLVING = ['APROBADA', 'APROBADA_CON_MODIFICACIONES', 'RECHAZADA', 'DEVUELTA_CON_MODIFICACIONES', 'RETIRADA_POR_COMERCIAL', 'REVISION_RECHAZADA', 'REVISION_DEVUELTA'];
+const EV_TONE = { APROBADA: 'ok', APROBADA_CON_MODIFICACIONES: 'changed', RECHAZADA: 'no', DEVUELTA_CON_MODIFICACIONES: 'returned', RETIRADA_POR_COMERCIAL: 'neutral',
+  REVISION_APROBADA: 'ok', REVISION_RECHAZADA: 'no', REVISION_DEVUELTA: 'returned' };
 const EV_ICON = { ok: '✓', changed: '✓', no: '✕', returned: '↩', neutral: '⊘', done: '✓', current: '◉', future: '○' };
 
 // «Nombre — Rol» tal como lo registra el servidor (_com_label). Sin rol registrado se usa el PAPEL que exige la acción (nunca un nombre inventado).
 export const person = s => { const [n, ...r] = String(s || '').split(' — '); return { name: n.trim() || null, role: r.join(' — ').trim() || null }; };
 const FUNC_ROLE = { ENVIADA: 'Comercial', CAMBIOS_ACEPTADOS_REENVIADA: 'Comercial', RETIRADA_POR_COMERCIAL: 'Comercial', APROBADA: 'Responsable de aprobación',
-  APROBADA_CON_MODIFICACIONES: 'Responsable de aprobación', RECHAZADA: 'Responsable de aprobación', DEVUELTA_CON_MODIFICACIONES: 'Responsable de aprobación', PENDIENTE: 'Responsable de aprobación asignado' };
+  APROBADA_CON_MODIFICACIONES: 'Responsable de aprobación', RECHAZADA: 'Responsable de aprobación', DEVUELTA_CON_MODIFICACIONES: 'Responsable de aprobación', PENDIENTE: 'Responsable de aprobación asignado',
+  REVISION_APROBADA: 'Revisión comercial', REVISION_DEVUELTA: 'Revisión comercial', REVISION_RECHAZADA: 'Revisión comercial', REVISION_REENVIADA: 'Comercial', REVISION_INTERVENIDA: 'Administración' };
 
 // ---------- tiempos de espera (datos REALES de la línea de tiempo) ----------
 // instante del ÚLTIMO ingreso a «pendiente de aprobación» (no se reinicia al recargar, navegar, cambiar de dispositivo ni de sesión)
@@ -138,33 +152,74 @@ function echeqTable(t) {
 // ---------- bloque de estado (amarillo de espera con puntos animados y contador) ----------
 export function statusBlock(r) {
   const x = stOf(r.status), last = lastEvent(r), who = person(r.assigned_approver), span = pendingSpan(r);
-  const since = r.status === 'PENDIENTE' ? pendingSince(r) : null;
+  const rev = r.review || null, enRev = r.status === 'REVISION';
+  const since = r.status === 'PENDIENTE' ? pendingSince(r) : enRev ? (revSince(r) || r.created_at) : null;
   const decisionEv = [...(r.timeline || [])].reverse().find(e => RESOLVING.includes(e.kind));
   const head = {
-    PENDIENTE: ['Esperando aprobación de Administración', 'Solicitud enviada correctamente. Aún no está autorizada.'],
+    PENDIENTE: ['Esperando aprobación de Administración', rev && rev.state === 'APROBADA' ? 'Revisada por ' + (person(rev.reviewed_by).name || 'la revisión comercial') + '. Aún no está autorizada.' : 'Solicitud enviada correctamente. Aún no está autorizada.'],
+    REVISION: ['Pendiente de revisión comercial', 'La revisa ' + (person(rev && rev.by).name || 'el responsable comercial') + ' antes de pasar a Administración. Aún no está autorizada.'],
+    DEVUELTA_REVISION: ['Modificaciones solicitadas', 'La revisión comercial pidió cambios. Corregí la solicitud y reenviala (mismo número).'],
     APROBADA: ['Solicitud aprobada', 'La resolución administrativa fue registrada en el servidor.'],
     APROBADA_MOD: ['Aprobada con modificaciones', 'Se autorizaron condiciones DISTINTAS a las solicitadas. Revisá las condiciones autorizadas.'],
     RECHAZADA: ['Solicitud rechazada', 'La operación solicitada NO está autorizada.'],
     DEVUELTA: ['Devuelta a Comercial', 'NO es una aprobación: Comercial debe revisar la propuesta y reenviar o retirar.'],
     CANCELADA: ['Retirada por Comercial', 'La solicitud fue retirada y no está autorizada.']
   }[r.status] || [x.label, ''];
-  const info = r.status === 'PENDIENTE' ? [
+  const info = enRev ? [
+    ['Autorización', requestNumber(r)], ['Estado actual', esc(x.label)], ['Revisión comercial', esc(person(rev && rev.by).name || '—') + '<em>Revisión comercial</em>'],
+    ['Enviada', fechaHora(r.created_at)], ['Último cambio de estado', last ? fechaHora(last.at) : '—'],
+    ['Tiempo en revisión', since ? '<span class="az-timer" role="timer" aria-live="off" data-wait-since="' + esc(since) + '">' + fmtElapsed(Date.now() - ts(since)) + '</span>' : 'Sin datos suficientes']
+  ] : r.status === 'PENDIENTE' ? [
     ['Autorización', requestNumber(r)], ['Estado actual', esc(x.label)], ['Responsable asignado', esc(who.name || '—') + (who.role ? '<em>' + esc(who.role) + '</em>' : '')],
     ['Enviada', fechaHora(r.created_at)], ['Último cambio de estado', last ? fechaHora(last.at) : '—'],
     ['Tiempo de espera', since ? '<span class="az-timer" role="timer" aria-live="off" data-wait-since="' + esc(since) + '">' + fmtElapsed(Date.now() - ts(since)) + '</span>' : 'Sin datos suficientes']
   ] : [
     ['Autorización', requestNumber(r)], ['Estado actual', esc(x.label)],
-    [{ DEVUELTA: 'Devolvió', CANCELADA: 'Retiró' }[r.status] || 'Resolvió', esc(person((r.status === 'CANCELADA' ? null : r.decided_by) || (decisionEv && decisionEv.by) || (decisionEv && decisionEv.by)).name || '—') + (r.decided_as === 'SUPLENTE_ADMIN' ? '<em>Suplencia de ' + esc(who.name || '') + '</em>' : person(r.decided_by).role ? '<em>' + esc(person(r.decided_by).role) + '</em>' : '')],
+    [{ DEVUELTA: 'Devolvió', CANCELADA: 'Retiró', DEVUELTA_REVISION: 'Pidió modificaciones' }[r.status] || 'Resolvió', esc(person((r.status === 'CANCELADA' ? null : r.decided_by) || (decisionEv && decisionEv.by) || (decisionEv && decisionEv.by)).name || '—') + (r.decided_as === 'SUPLENTE_ADMIN' ? '<em>Suplencia de ' + esc(who.name || '') + '</em>' : person(r.decided_by).role ? '<em>' + esc(person(r.decided_by).role) + '</em>' : '')],
     ['Fecha y hora', fechaHora(r.decided_at || (decisionEv && decisionEv.at) || (last && last.at))],
     ['Permaneció pendiente', span ? '<span data-wait-total>' + fmtElapsed(span.ms) + '</span>' : 'Sin datos suficientes']
   ];
-  return '<div class="az-state ' + x.cls + '" data-az-state="' + esc(r.status) + '"' + (r.status === 'PENDIENTE' ? ' data-az-waiting' : '') + '>' +
+  return '<div class="az-state ' + x.cls + '" data-az-state="' + esc(r.status) + '"' + (r.status === 'PENDIENTE' || enRev ? ' data-az-waiting' : '') + '>' +
     '<div class="az-stateline"><div class="az-stateicon" aria-hidden="true">' + x.icon + '</div><div class="az-statetext"><h3>' + esc(head[0]) +
-    (r.status === 'PENDIENTE' ? '<span class="az-dots" aria-hidden="true" data-az-dots><i></i><i></i><i></i></span><span class="az-stale">Estado sin confirmar · sin conexión</span>' : '') + '</h3>' +
+    (r.status === 'PENDIENTE' || enRev ? '<span class="az-dots" aria-hidden="true" data-az-dots><i></i><i></i><i></i></span><span class="az-stale">Estado sin confirmar · sin conexión</span>' : '') + '</h3>' +
     '<p>' + esc(head[1]) + '</p></div></div>' +
     '<dl class="az-waitinfo">' + info.map(([k, v]) => '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('') + '</dl></div>';
 }
+// 15/12 · indicador compacto «Comercial → Revisión de … → Administración → Resultado»: quién la tiene y cuánto estuvo en cada etapa
+const REV_OUT = ['REVISION_APROBADA', 'REVISION_DEVUELTA', 'REVISION_RECHAZADA', 'REVISION_INTERVENIDA', 'REVISION_OMITIDA'];
+const ADM_OUT = ['APROBADA', 'APROBADA_CON_MODIFICACIONES', 'RECHAZADA', 'DEVUELTA_CON_MODIFICACIONES', 'RETIRADA_POR_COMERCIAL'];
+export function revSince(r) { const tl = (r && r.timeline) || []; for (let i = tl.length - 1; i >= 0; i--) { if (REV_OUT.includes(tl[i].kind)) return null; if (['REVISION_PENDIENTE', 'REVISION_REENVIADA'].includes(tl[i].kind)) return tl[i].at; } return r && r.review ? r.review.since : null; }
+// suma los tramos REALES registrados (una devolución y su corrección suman varias vueltas)
+export function stageTimes(r) {
+  const tl = r.timeline || [], out = { com: 0, rev: 0, adm: 0, cur: null, curSince: null }; let st = 'com', t0 = ts(r.created_at);
+  for (const e of tl) { const t = ts(e.at); if (t == null) continue;
+    if (st === 'rev' && REV_OUT.includes(e.kind)) { out.rev += t - t0; st = e.kind === 'REVISION_DEVUELTA' ? 'com' : e.kind === 'REVISION_RECHAZADA' ? 'fin' : 'adm'; t0 = t; continue; }
+    if (st === 'com' && (e.kind === 'REVISION_PENDIENTE' || e.kind === 'REVISION_REENVIADA')) { out.com += t - t0; st = 'rev'; t0 = t; continue; }
+    if (st === 'com' && e.kind === 'PENDIENTE') { st = 'adm'; t0 = t; continue; }
+    if (st === 'adm' && ADM_OUT.includes(e.kind)) { out.adm += t - t0; st = e.kind === 'DEVUELTA_CON_MODIFICACIONES' ? 'com' : 'fin'; t0 = t; continue; }
+    if (st === 'com' && e.kind === 'CAMBIOS_ACEPTADOS_REENVIADA') { out.com += t - t0; st = 'adm'; t0 = t; }
+  }
+  if (st !== 'fin') { out.cur = st; out.curSince = t0; }
+  return out;
+}
+function reviewStepper(r) {
+  const rv = r.review, x = stOf(stateKey(r)), T = stageTimes(r), who = person(rv.by).name || 'revisor comercial', omit = /^NO_APLICA|^OMITIDA/.test(rv.state || '');
+  const fin = ['APROBADA', 'APROBADA_MOD', 'RECHAZADA', 'CANCELADA'].includes(r.status);
+  const cell = (cls, icon, title, sub, k) => '<li class="az-step ' + cls + '"' + (cls === 'current' ? ' aria-current="step"' : '') + ' data-etapa="' + k + '"><b><i aria-hidden="true">' + icon + '</i> ' + title + '</b><small>' + sub + '</small></li>';
+  const dur = (k, ms) => T.cur === k ? 'en curso · <span data-wait-since="' + esc(new Date(T.curSince).toISOString()) + '">' + fmtElapsed(Date.now() - T.curSince) + '</span>' : ms ? fmtElapsed(ms) : '—';
+  const cCur = ['DEVUELTA_REVISION', 'DEVUELTA'].includes(r.status);
+  const rCls = r.status === 'REVISION' ? 'current' : omit ? 'neutral' : rv.state === 'RECHAZADA' ? 'fail' : r.status === 'DEVUELTA_REVISION' ? 'returned' : 'done';
+  const aCls = r.status === 'PENDIENTE' ? 'current' : T.adm || (fin && rv.state !== 'RECHAZADA') ? 'done' : '';
+  const resCls = fin ? ({ approved: 'done', changed: 'changed', rejected: 'fail', neutral: 'neutral' }[x.cls] || 'done') : '';
+  const icon = c => ({ current: '◉', fail: '✕', returned: '↩', neutral: '⊘', done: '✓' }[c] || '○');
+  return '<ol class="az-steps az-steps4" aria-label="Avance de la solicitud" data-az-progreso>' +
+    cell(cCur ? 'current' : 'done', cCur ? '◉' : '✓', 'Comercial', cCur ? 'Corrigiendo · ' + dur('com', T.com) : esc(person(r.requested_by).name || 'Enviada') + (T.com ? ' · ' + fmtElapsed(T.com) : ''), 'COMERCIAL') +
+    cell(rCls, icon(rCls), 'Revisión de ' + esc(who), omit ? 'Omitida' : dur('rev', T.rev), 'REVISION') +
+    cell(aCls, icon(aCls), 'Administración', aCls ? (r.status === 'PENDIENTE' ? esc(person(r.assigned_approver).name || '—') + ' · ' : '') + dur('adm', T.adm) : '—', 'ADMINISTRACION') +
+    cell(resCls, fin ? x.icon : '○', 'Resultado', fin ? esc(x.label) : 'Sin decisión', 'RESULTADO') + '</ol>';
+}
 function stepper(r) {
+  if (r.review && !(/^NO_APLICA/.test(r.review.state || ''))) return reviewStepper(r);
   const tl = r.timeline || [], first = tl.find(e => e.kind === 'ENVIADA'), pend = [...tl].reverse().find(e => e.kind === 'PENDIENTE'), dec = [...tl].reverse().find(e => RESOLVING.includes(e.kind));
   const pending = r.status === 'PENDIENTE', x = stOf(r.status), tone = { approved: 'done', changed: 'changed', rejected: 'fail', returned: 'returned', neutral: 'neutral' }[x.cls] || '';
   return '<ol class="az-steps" aria-label="Avance de la solicitud">' +
@@ -175,17 +230,17 @@ function stepper(r) {
 
 // ---------- trazabilidad: SOLO los eventos registrados; si está pendiente se agrega el paso futuro «Resolución pendiente» (rotulado como tal) ----------
 export function timeline(r, opts = {}) {
-  const tl = r.timeline || [], pending = r.status === 'PENDIENTE', money = opts.money || moneyAR;
+  const tl = r.timeline || [], pending = r.status === 'PENDIENTE' || r.status === 'REVISION', money = opts.money || moneyAR;
   const items = tl.map((e, i) => {
     const isLast = i === tl.length - 1, tone = EV_TONE[e.kind] || (pending && isLast ? 'current' : 'done');
-    const actor = e.kind === 'PENDIENTE' ? person(e.assigned) : person(e.by), role = actor.role || FUNC_ROLE[e.kind] || null;
+    const actor = e.kind === 'PENDIENTE' ? person(e.assigned) : e.kind === 'REVISION_PENDIENTE' && r.review ? person(r.review.by) : person(e.by), role = e.kind === 'REVISION_PENDIENTE' ? 'Revisión comercial' : actor.role || FUNC_ROLE[e.kind] || null;
     const sup = e.assigned && e.by && !String(e.by).startsWith(String(e.assigned).split(' — ')[0]) && /APROBADA|RECHAZADA|DEVUELTA/.test(e.kind) ? '<small>Solicitud asignada a ' + esc(e.assigned) + '</small>' : '';
-    return '<li class="az-ev ' + tone + '" data-ev="' + esc(e.kind) + '"><span class="az-evdot" aria-hidden="true">' + EV_ICON[tone] + '</span><div class="az-evbody"><strong>' + esc(EV[e.kind] || e.kind) + '</strong>' +
-      '<div class="az-evmeta"><span>' + fecha(e.at) + '</span><span>' + hora(e.at) + '</span><span>' + (e.kind === 'PENDIENTE' ? 'Responsable asignado: ' : '') + '<b>' + esc(actor.name || '—') + '</b>' + (role ? ' · ' + esc(role) : '') + '</span></div>' + sup +
+    return '<li class="az-ev ' + tone + '" data-ev="' + esc(e.kind) + '"><span class="az-evdot" aria-hidden="true">' + EV_ICON[tone] + '</span><div class="az-evbody"><strong>' + esc(evLabel(r, e.kind)) + '</strong>' +
+      '<div class="az-evmeta"><span>' + fecha(e.at) + '</span><span>' + hora(e.at) + '</span><span>' + (e.kind === 'PENDIENTE' ? 'Responsable asignado: ' : e.kind === 'REVISION_PENDIENTE' ? 'Revisa: ' : '') + '<b>' + esc(actor.name || '—') + '</b>' + (role ? ' · ' + esc(role) : '') + '</span></div>' + sup +
       (e.reason ? '<p class="az-evnote">' + esc(e.reason) + '</p>' : '') +
       (r.kind === 'FINANCIACION' && e.terms_after && e.terms_after.schedule ? '<small class="az-evcal" data-cal-paso>' + money(e.terms_after.amount) + ' · ' + e.terms_after.schedule.map(c => 'C' + c.n + ' ' + dmy(c.due)).join(' · ') + '</small>' : '') + '</div></li>';
   });
-  if (pending) items.push('<li class="az-ev future" data-ev="FUTURO"><span class="az-evdot" aria-hidden="true">○</span><div class="az-evbody"><strong>Resolución pendiente</strong><div class="az-evmeta"><span>Sin decisión registrada. Se actualizará cuando el servidor informe un cambio real.</span></div></div></li>');
+  if (pending) items.push('<li class="az-ev future" data-ev="FUTURO"><span class="az-evdot" aria-hidden="true">○</span><div class="az-evbody"><strong>' + (r.status === 'REVISION' ? 'Revisión comercial pendiente' : 'Resolución pendiente') + '</strong><div class="az-evmeta"><span>Sin decisión registrada. Se actualizará cuando el servidor informe un cambio real.</span></div></div></li>');
   return '<ol class="az-tl" aria-label="Trazabilidad de la autorización">' + items.join('') + '</ol>';
 }
 
@@ -212,7 +267,7 @@ export function detailView(r, opts = {}) {
   }
   const reasonShown = decEv && decEv.reason;
   return '<div class="az" data-az-id="' + esc(r.id) + '" data-az-status="' + esc(r.status) + '">' +
-    '<div class="sectionhead az-head"><div class="az-headtxt"><span class="eyebrow">' + requestNumber(r) + ' · ' + esc(TYPE[r.kind] || r.kind) + '</span><h2>' + esc(r.client && r.client.razon_social) + '</h2><p class="az-mini">' + esc(origin(r)) + '</p></div>' + pill(r.status) + '</div>' +
+    '<div class="sectionhead az-head"><div class="az-headtxt"><span class="eyebrow">' + requestNumber(r) + ' · ' + esc(TYPE[r.kind] || r.kind) + '</span><h2>' + esc(r.client && r.client.razon_social) + '</h2><p class="az-mini">' + esc(origin(r)) + '</p></div>' + pill(r) + '</div>' +
     (opts.urgent ? '<div class="urgentslot" id="rUrgent" data-rid="' + esc(r.id) + '"></div>' : '') +
     '<div class="az-amounts">' + (!r.original_terms && ['APROBADA_MOD', 'DEVUELTA'].includes(r.status) ? '' : '<div><span>Importe solicitado</span><b>' + moneyAR(o.amount) + '</b></div>') + (ok ? '<div class="az-amt-ok"><span>Importe autorizado</span><b>' + moneyAR(t.amount) + '</b></div>' : r.status === 'DEVUELTA' ? '<div class="az-amt-ret"><span>Importe propuesto (no autorizado)</span><b>' + moneyAR(t.amount) + '</b></div>' : '') + '</div>' +
     statusBlock(r) + stepper(r) + (opts.sync ? '<p class="az-sync" data-az-sync>' + opts.sync + '</p>' : '') +
@@ -221,15 +276,16 @@ export function detailView(r, opts = {}) {
     field('CUIT / Documento', esc((r.client && (r.client.cuit || ((r.client.doc_type || '') + ' ' + (r.client.doc_number || '')).trim())) || 'No informado')) +
     field('Comercial', esc(person(r.requested_by).name || '—')) +
     field(ok ? 'Condiciones autorizadas' : r.status === 'DEVUELTA' ? 'Condiciones PROPUESTAS en la devolución' : 'Condiciones solicitadas', (ok || r.status === 'DEVUELTA' ? moneyAR(t.amount) + ' · ' : '') + termsTxt(r.kind, t), true) +
-    (r.decided_by && r.status !== 'PENDIENTE' ? field('Resolvió', esc(dec.name || '—') + (dec.role ? ' — ' + esc(dec.role) : '') + (r.decided_as === 'SUPLENTE_ADMIN' ? ' · suplencia de ' + esc(r.assigned_approver) : '') + ' · ' + fechaHora(r.decided_at), true)
+    (r.review && r.review.state !== 'NO_APLICA_SIN_REVISOR' ? field('Revisión comercial', esc(person(r.review.by).name || '—') + ' · ' + esc({ PENDIENTE: 'pendiente', APROBADA: 'aprobada y enviada a Administración', DEVUELTA: 'modificaciones solicitadas', RECHAZADA: 'rechazada', INTERVENIDA: 'intervenida por Administración', OMITIDA_AUSENCIA: 'omitida por ausencia', OMITIDA_DESACTIVADA: 'omitida (desactivada)', OMITIDA_SIN_REVISOR: 'omitida', NO_APLICA_PROPIA: 'no aplica (solicitud propia)', NO_APLICA_AUSENCIA: 'omitida por ausencia' }[r.review.state] || r.review.state) + (r.review.reviewed_by && r.review.reviewed_at ? ' · ' + esc(person(r.review.reviewed_by).name || '') + ' · ' + fechaHora(r.review.reviewed_at) : ''), true) : '') +
+    (r.decided_by && !['PENDIENTE', 'REVISION'].includes(r.status) ? field('Resolvió', esc(dec.name || '—') + (dec.role ? ' — ' + esc(dec.role) : '') + (r.decided_as === 'SUPLENTE_ADMIN' ? ' · suplencia de ' + esc(r.assigned_approver) : '') + ' · ' + fechaHora(r.decided_at), true)
       : field('Responsable de aprobación asignado', esc(who.name || '—') + (who.role ? ' — ' + esc(who.role) : ''), true)) +
     (opts.notes && r.notes ? field('Observaciones de Comercial', esc(r.notes), true) : '') + '</div>' +
     (r.status === 'DEVUELTA' ? '<div class="note warn az-note">La devolución propone <b>' + moneyAR(t.amount) + '</b> · ' + termsTxt(r.kind, t) + '. <b>NO es una aprobación.</b> Comercial debe revisar y reenviar.</div>' : '') +
     cal + (opts.kpiHtml || '') + (opts.finance || '') +
-    (!['PENDIENTE'].includes(r.status) && reasonShown ? '<div class="az-section">Resolución administrativa</div><div class="az-resol ' + stOf(r.status).cls + '"><b>' +
-      (r.status === 'RECHAZADA' ? 'Motivo del rechazo' : r.status === 'DEVUELTA' ? 'Motivo de la devolución' : 'Observación de la resolución') + '</b><p>' + esc(decEv.reason) + '</p></div>' : '') +
+    (!['PENDIENTE', 'REVISION'].includes(r.status) && reasonShown ? '<div class="az-section">' + (/^REVISION_/.test(decEv.kind) ? 'Revisión comercial' : 'Resolución administrativa') + '</div><div class="az-resol ' + stOf(r.status).cls + '"><b>' +
+      (r.status === 'DEVUELTA_REVISION' ? 'Modificaciones solicitadas' : r.status === 'RECHAZADA' ? 'Motivo del rechazo' : r.status === 'DEVUELTA' ? 'Motivo de la devolución' : 'Observación de la resolución') + '</b><p>' + esc(decEv.reason) + '</p></div>' : '') +
     '<h3 class="az-section az-tltitle">Trazabilidad de la autorización</h3>' + timeline(r, opts) +
-    '<p class="az-foot">' + (r.status === 'PENDIENTE' ? 'No tomar la solicitud pendiente como autorización de despacho. Aplicar las reglas operativas vigentes.' : 'Consultá las condiciones y la resolución registradas antes de continuar.') + '</p>' +
+    '<p class="az-foot">' + (['PENDIENTE', 'REVISION', 'DEVUELTA_REVISION'].includes(r.status) ? 'No tomar la solicitud pendiente como autorización de despacho. Aplicar las reglas operativas vigentes.' : 'Consultá las condiciones y la resolución registradas antes de continuar.') + '</p>' +
     (opts.actions || '') + '</div>';
 }
 

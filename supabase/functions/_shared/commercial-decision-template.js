@@ -26,7 +26,23 @@ export const STATES = {
     intro: 'Se informa que la siguiente solicitud comercial fue cancelada.' },
   CAMBIOS_ACEPTADOS_REENVIADA: { label: 'REENVIADA', banner: 'CAMBIOS ACEPTADOS · REENVIADA A EVALUACIÓN', fg: '#925400', bg: '#fff2d9', box: '#925400',
     intro: 'Se informa que el comercial aceptó las condiciones propuestas y la solicitud volvió a evaluación. Todavía no está aprobada.' },
+  // 15/12/2026 · REVISIÓN COMERCIAL previa a Administración (etapa 1: solo solicitante + revisor; pase: circuito administrativo vigente)
+  REVISION_DEVUELTA: { label: 'MODIFICACIONES SOLICITADAS', banner: 'REVISIÓN COMERCIAL · MODIFICACIONES SOLICITADAS', fg: '#b54708', bg: '#fff1e0', box: '#7a2e0e',
+    intro: 'La revisión comercial pidió modificaciones. El comercial puede corregir la misma solicitud y reenviarla. Todavía no está aprobada.' },
+  REVISION_REENVIADA: { label: 'CORREGIDA Y REENVIADA', banner: 'REVISIÓN COMERCIAL · SOLICITUD CORREGIDA', fg: '#925400', bg: '#fff2d9', box: '#925400', pending: true,
+    intro: 'El comercial corrigió la solicitud y la reenvió a la revisión comercial. Todavía no está aprobada.' },
+  REVISION_RECHAZADA: { label: 'RECHAZADA EN REVISIÓN COMERCIAL', banner: 'SOLICITUD RECHAZADA · REVISIÓN COMERCIAL', fg: '#b42318', bg: '#fce8e8', box: '#702420',
+    intro: 'La revisión comercial rechazó definitivamente la solicitud. Si hace falta, el comercial tiene que generar una nueva solicitud.' },
+  REVISION_APROBADA: { label: 'REVISADA · PENDIENTE DE ADMINISTRACIÓN', banner: 'NUEVA SOLICITUD COMERCIAL · REVISIÓN COMERCIAL FAVORABLE', fg: '#925400', bg: '#fff2d9', box: '#925400', pending: true,
+    intro: 'La revisión comercial fue favorable y la solicitud pasó a Administración, que tiene que evaluarla y autorizarla. Todavía NO está aprobada.' },
+  REVISION_INTERVENIDA: { label: 'PENDIENTE DE ADMINISTRACIÓN', banner: 'NUEVA SOLICITUD COMERCIAL · TOMADA POR ADMINISTRACIÓN', fg: '#925400', bg: '#fff2d9', box: '#925400', pending: true,
+    intro: 'Administración tomó la solicitud antes de la revisión comercial. Tiene que evaluarla y autorizarla. Todavía NO está aprobada.' },
+  REVISION_OMITIDA: { label: 'PENDIENTE DE ADMINISTRACIÓN', banner: 'NUEVA SOLICITUD COMERCIAL', fg: '#925400', bg: '#fff2d9', box: '#925400', pending: true,
+    intro: 'La revisión comercial se omitió y la solicitud pasó directamente a Administración, que tiene que evaluarla y autorizarla. Todavía NO está aprobada.' },
 };
+// envío de una NUEVA solicitud que primero va a la revisión comercial (etapa 1)
+const ENVIADA_REVISION = { ...STATES.ENVIADA, label: 'PENDIENTE DE REVISIÓN COMERCIAL', banner: 'NUEVA SOLICITUD COMERCIAL · REVISIÓN COMERCIAL',
+  intro: 'Se registró una nueva solicitud comercial. Primero la revisa el responsable de la revisión comercial y después pasa a Administración. Todavía NO está aprobada.' };
 const KIND = { FINANCIACION: 'Financiación propia', ECHEQ: 'Aceptación de e-cheq' };
 const FREQ = { SEMANAL: 'Semanal', QUINCENAL: 'Quincenal', MENSUAL: 'Mensual' };
 const BRANCH = { MONTECASEROS: 'Montecaseros', SAN_JUAN: 'San Juan' };
@@ -104,7 +120,7 @@ function compareHtml(kind, cmp, st) {
 // ---------- modelo de contenido común (HTML y texto usan EXACTAMENTE los mismos datos) ----------
 export function buildModel(payload) {
   if (!payload || ![1, 2].includes(payload.version) || !payload.event || !payload.request) throw Object.assign(new Error('PAYLOAD_INVALID'), { code: 'PAYLOAD_INVALID' });
-  const e = payload.event, q = payload.request, st = STATES[e.kind];
+  const e = payload.event, q = payload.request, etapa = payload.etapa || null, st = e.kind === 'ENVIADA' && etapa === 'REVISION_COMERCIAL' ? ENVIADA_REVISION : STATES[e.kind];
   if (!st) throw Object.assign(new Error('EVENT_KIND_UNSUPPORTED'), { code: 'EVENT_KIND_UNSUPPORTED' });
   const kind = q.kind, orig = q.original_terms || {}, prev = payload.previous_proposal || null;
   const client = has(q.client_name) ? oneLine(q.client_name) : NR;
@@ -129,24 +145,34 @@ export function buildModel(payload) {
     note: 'Se autorizaron las condiciones propuestas por el responsable de aprobación y aceptadas por el comercial.' };
   else if (e.kind === 'RECHAZADA' && before && !same(before, orig)) cmp = { title: 'Condiciones originales y condiciones evaluadas', leftLabel: 'Originales', left: orig, rightLabel: 'Evaluadas', right: before };
   if (cmp) cmp.leftIsOriginal = same(cmp.left, orig) && kind === 'FINANCIACION' && sched(orig).length > 0;   // el calendario original ya figura arriba: no se repite
-  const reasonTitle = { RECHAZADA: 'MOTIVO DEL RECHAZO', DEVUELTA_CON_MODIFICACIONES: 'MOTIVO DE LA DEVOLUCIÓN', RETIRADA_POR_COMERCIAL: 'MOTIVO DE LA CANCELACIÓN (comentario del comercial)',
+  if (e.kind === 'REVISION_REENVIADA' && before && after && !same(before, after)) cmp = { title: 'Condiciones anteriores y condiciones corregidas', leftLabel: 'Anteriores', left: before, rightLabel: 'Corregidas', right: after };
+  const reasonTitle = { REVISION_DEVUELTA: 'MODIFICACIONES SOLICITADAS (motivo)', REVISION_RECHAZADA: 'MOTIVO DEL RECHAZO', REVISION_REENVIADA: 'COMENTARIO DEL COMERCIAL',
+    REVISION_APROBADA: 'OBSERVACIONES DE LA REVISIÓN COMERCIAL', REVISION_INTERVENIDA: 'MOTIVO DE LA INTERVENCIÓN', REVISION_OMITIDA: 'MOTIVO', RECHAZADA: 'MOTIVO DEL RECHAZO', DEVUELTA_CON_MODIFICACIONES: 'MOTIVO DE LA DEVOLUCIÓN', RETIRADA_POR_COMERCIAL: 'MOTIVO DE LA CANCELACIÓN (comentario del comercial)',
     CANCELADA: 'MOTIVO DE LA CANCELACIÓN', CAMBIOS_ACEPTADOS_REENVIADA: 'COMENTARIO DEL COMERCIAL', APROBADA: 'OBSERVACIONES DEL AUTORIZANTE', APROBADA_CON_MODIFICACIONES: 'OBSERVACIONES Y CONDICIONES DEL AUTORIZANTE' }[e.kind];
-  const byRequester = ['RETIRADA_POR_COMERCIAL', 'CAMBIOS_ACEPTADOS_REENVIADA'].includes(e.kind);
+  const byRequester = ['RETIRADA_POR_COMERCIAL', 'CAMBIOS_ACEPTADOS_REENVIADA', 'REVISION_REENVIADA'].includes(e.kind) || (e.kind === 'ENVIADA' && etapa === 'REVISION_COMERCIAL');
   const resolution = [
     ['Estado', st.label, st.fg],
-    [byRequester ? (e.kind === 'RETIRADA_POR_COMERCIAL' ? 'Cancelada por' : 'Aceptada por') : 'Resuelto por', person(e.actor)],
+    [byRequester ? (e.kind === 'RETIRADA_POR_COMERCIAL' ? 'Cancelada por' : e.kind === 'ENVIADA' ? 'Enviada por' : e.kind === 'REVISION_REENVIADA' ? 'Reenviada por' : 'Aceptada por')
+      : /^REVISION_(DEVUELTA|RECHAZADA|APROBADA)$/.test(e.kind) ? 'Revisó' : e.kind === 'REVISION_INTERVENIDA' ? 'Tomada por' : 'Resuelto por', person(e.actor)],
+    payload.revisor && /^REVISION_|^ENVIADA$/.test(e.kind) && person(payload.revisor) !== person(e.actor) ? ['Responsable de la revisión comercial', person(payload.revisor)] : null,
     e.substitute ? ['Modalidad', 'En suplencia del responsable asignado'] : null,
     ['Fecha y hora', stamp(e.at)],
   ].filter(Boolean);
   const closing = { RECHAZADA: 'La operación solicitada NO está autorizada.', DEVUELTA_CON_MODIFICACIONES: 'La solicitud todavía no está aprobada.',
     RETIRADA_POR_COMERCIAL: 'La operación solicitada no está autorizada.', CANCELADA: 'La operación solicitada no está autorizada.',
     CAMBIOS_ACEPTADOS_REENVIADA: 'La solicitud todavía no está aprobada.', APROBADA: 'La operación quedó autorizada en las condiciones indicadas.',
-    APROBADA_CON_MODIFICACIONES: 'La operación quedó autorizada SOLO en las condiciones autorizadas.' }[e.kind];
+    APROBADA_CON_MODIFICACIONES: 'La operación quedó autorizada SOLO en las condiciones autorizadas.',
+    REVISION_DEVUELTA: 'La solicitud todavía no está aprobada.', REVISION_REENVIADA: 'La solicitud todavía no está aprobada.', REVISION_RECHAZADA: 'La operación solicitada NO está autorizada.',
+    REVISION_APROBADA: 'La revisión comercial NO autoriza la entrega: falta la decisión de Administración.', REVISION_INTERVENIDA: 'La solicitud todavía no está aprobada.',
+    REVISION_OMITIDA: 'La solicitud todavía no está aprobada.' }[e.kind] || (e.kind === 'ENVIADA' && etapa === 'REVISION_COMERCIAL' ? 'La solicitud todavía no está aprobada.' : undefined);
   const rid = /^[0-9a-f-]{36}$/i.test(String(q.id || '')) ? String(q.id) : '';
   const url = APP_URL + '#/autorizaciones?v=historial' + (rid ? '&solicitud=' + encodeURIComponent(rid) : '');
-  const subject = oneLine((e.kind === 'ENVIADA' ? 'NUEVA SOLICITUD COMERCIAL' : 'Solicitud comercial ' + st.label) + ' | ' + oneLine(q.number) + ' | ' + client).slice(0, 200);
-  const subtitle = e.kind === 'ENVIADA' ? 'Pendiente de aprobación · ' + oneLine(q.number) : oneLine(q.number) + ' · ' + (KIND[kind] || oneLine(kind));
-  return { st, e, q, kind, orig, data, cmp, subtitle, isNew: e.kind === 'ENVIADA', review: payload.review && typeof payload.review === 'object' ? payload.review : null, reasonTitle, reason: has(e.reason) ? String(e.reason) : null, resolution, closing, url, subject,
+  const nueva = e.kind === 'ENVIADA' || ['REVISION_APROBADA', 'REVISION_INTERVENIDA', 'REVISION_OMITIDA'].includes(e.kind);   // para Administración es una solicitud NUEVA
+  const subject = oneLine((e.kind === 'ENVIADA' ? (etapa === 'REVISION_COMERCIAL' ? 'NUEVA SOLICITUD COMERCIAL · REVISIÓN COMERCIAL' : 'NUEVA SOLICITUD COMERCIAL') : nueva ? 'NUEVA SOLICITUD COMERCIAL' : 'Solicitud comercial ' + st.label) + ' | ' + oneLine(q.number) + ' | ' + client).slice(0, 200);
+  const subtitle = e.kind === 'ENVIADA' ? (etapa === 'REVISION_COMERCIAL' ? 'Pendiente de revisión comercial · ' : 'Pendiente de aprobación · ') + oneLine(q.number)
+    : nueva ? 'Pendiente de aprobación de Administración · ' + oneLine(q.number) : oneLine(q.number) + ' · ' + (KIND[kind] || oneLine(kind));
+  const revBlock = nueva && e.kind !== 'ENVIADA';   // pase a Administración: se informa la revisión comercial (quién, cuándo y su observación)
+  return { st, e, q, kind, orig, data, cmp, subtitle, isNew: nueva, revBlock, corrected: !!payload.corregida, review: payload.review && typeof payload.review === 'object' ? payload.review : null, reasonTitle, reason: has(e.reason) ? String(e.reason) : null, resolution, closing, url, subject,
     showOrigCalendar: kind === 'FINANCIACION' && sched(orig).length > 0, notes: has(q.notes) ? String(q.notes) : null };
 }
 
@@ -168,7 +194,9 @@ export function renderDecisionMail(payload, { sampleBanner = '' } = {}) {
     (m.showOrigCalendar ? calendarHtml('Calendario de pagos solicitado', m.orig) : '') +
     softBox('Observaciones del comercial', m.notes ? multi(m.notes) : 'Sin observaciones registradas.') +
     (m.cmp ? compareHtml(m.kind, m.cmp, st) : '') +
-    (m.isNew ? box('PENDIENTE DE APROBACIÓN', 'Esta solicitud todavía no se encuentra autorizada.', st) + '<div style="height:16px;line-height:16px">&nbsp;</div>' :
+    (m.corrected ? softBox('Condiciones corregidas en la revisión comercial', 'Los datos de este correo son los VIGENTES: el comercial corrigió la solicitud a pedido de la revisión comercial.') : '') +
+    (m.isNew ? (m.revBlock ? '<h2 style="font-size:19px;margin-top:26px;border-bottom:1px solid ' + LINE + ';padding-bottom:10px">Revisión comercial</h2>' + kv(m.resolution) +
+      (m.reason ? box(m.reasonTitle, multi(m.reason), st) : '') : '') + box('PENDIENTE DE APROBACIÓN', 'Esta solicitud todavía no se encuentra autorizada.', st) + '<div style="height:16px;line-height:16px">&nbsp;</div>' :
     '<h2 style="font-size:19px;margin-top:26px;border-bottom:1px solid ' + LINE + ';padding-bottom:10px">Resolución administrativa</h2>' + kv(m.resolution) +
     box(m.reasonTitle, m.reason ? multi(m.reason) : 'No se registraron observaciones.', st) +
     '<p style="font-size:14px;line-height:1.6;font-weight:bold">' + esc(m.closing) + '</p>') +
@@ -193,6 +221,8 @@ function renderText(m) {
     if (m.kind === 'FINANCIACION') { if (!m.cmp.leftIsOriginal) cal(m.cmp.leftLabel + ' · calendario', m.cmp.left); cal(m.cmp.rightLabel + ' · calendario', m.cmp.right); }
     if (m.cmp.note) L.push('', m.cmp.note);
   }
+  if (m.corrected) L.push('', 'CONDICIONES CORREGIDAS EN LA REVISIÓN COMERCIAL', 'Los datos de este correo son los VIGENTES: el comercial corrigió la solicitud a pedido de la revisión comercial.');
+  if (m.isNew && m.revBlock) { L.push('', 'REVISIÓN COMERCIAL'); m.resolution.forEach(([k, v]) => line(k, v)); if (m.reason) L.push('', m.reasonTitle, m.reason.replace(/\r\n?/g, '\n').trim()); }
   if (m.isNew) L.push('', 'PENDIENTE DE APROBACIÓN', 'Esta solicitud todavía no se encuentra autorizada.', '');
   else { L.push('', 'RESOLUCIÓN ADMINISTRATIVA'); m.resolution.forEach(([k, v]) => line(k, v));
     L.push('', m.reasonTitle, m.reason ? m.reason.replace(/\r\n?/g, '\n').trim() : 'No se registraron observaciones.', '', m.closing, ''); }

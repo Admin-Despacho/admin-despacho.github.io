@@ -4,7 +4,7 @@ import '../styles/com.css';
 import { computeSchedule, arDate, FREQ, FREQ_PLURAL, dmyFull, addDays as calAddDays } from './com-schedule.js';
 import { renderMailPanel, wireMailPanel } from './com-mail-panel.js';
 import { parseValores, ORIGEN as PA_ORIGEN, ESTADO as PA_ESTADO, MOTIVO as PA_MOT, simular, soloDigitos } from './echeq-preaprob.js';
-import { requestNumber, detailView, scheduleTable, moneyAR, pill as azPill, signature, startWaitTicker, pendingSince, fmtElapsed, hora as azHora } from './com-detail.js';
+import { requestNumber, detailView, scheduleTable, moneyAR, pill as azPill, signature, startWaitTicker, pendingSince, fmtElapsed, hora as azHora, revSince, fechaHora as azFechaHora } from './com-detail.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n == null || n === '' ? '—' : '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 0 });
 const dmy = s => { if (!s) return '—'; const [y, m, d] = String(s).slice(0, 10).split('-'); return d + '/' + m + '/' + y; };
@@ -14,7 +14,8 @@ const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDa
 const errMsg = e => String((e && e.message) || e).replace(/^[A-Z_]+:\s*/, '');
 const TYPE = { FINANCIACION: 'Financiación propia', ECHEQ: 'Aceptación de e-cheq' };
 const ST = { PENDIENTE: ['pending', 'Pendiente de aprobación'], APROBADA: ['approved', 'Aprobada'], APROBADA_MOD: ['changed', 'Aprobada con modificaciones'],
-  DEVUELTA: ['returned', 'Devuelta a Comercial'], RECHAZADA: ['rejected', 'Rechazada'], CANCELADA: ['neutral', 'Retirada por Comercial'] };
+  DEVUELTA: ['returned', 'Devuelta a Comercial'], RECHAZADA: ['rejected', 'Rechazada'], CANCELADA: ['neutral', 'Retirada por Comercial'],
+  REVISION: ['pending', 'Pendiente de revisión comercial'], DEVUELTA_REVISION: ['returned', 'Modificaciones solicitadas'] };
 const pill = azPill;
 const origin = r => r.channel === 'CARTERA' ? 'Cartera · ' + (r.cartera_label || '') : r.branch === 'SAN_JUAN' ? 'San Juan' : r.branch === 'MONTECASEROS' ? 'Montecaseros' : (r.branch || '—');
 const finTerms = t => { const k = t.installments, f = t.frequency || (k > 1 ? 'SEMANAL' : null), first = t.first_due || (t.schedule && t.schedule[0] && t.schedule[0].due);
@@ -171,10 +172,11 @@ export function kpiBox(k, amount, compact) {
     '<p class="micro" style="margin:7px 0 0">Fuente: ' + esc(k.source || 'cargas diarias de Depósito') + (k.last_update ? ' · actualizado ' + when(k.last_update) : '') + (k.excluded_docs ? ' · ' + k.excluded_docs + ' comprobante(s) en conciliación excluidos' : '') + '. Comercial no carga ventas.</p></div>';
 }
 function requestList(arr, sel, meId) {
-  return arr.map(r => '<button type="button" class="request az-req ' + (sel === r.id ? 'active' : '') + '" data-select="' + esc(r.id) + '" data-st="' + esc(r.status) + '"' + (sel === r.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '><div class="row between"><b>' + requestNumber(r) + (r.order_ref ? ' · ' + esc(r.order_ref) : '') + '</b>' + pill(r.status) + '</div>' +
-    '<small>' + esc(r.client.razon_social) + ' · ' + esc(origin(r)) + (meId && r.assigned_approver_id && r.assigned_approver_id !== meId && r.status === 'PENDIENTE' ? ' · asignada a ' + esc(String(r.assigned_approver || '').split(' — ')[0]) : '') + '</small>' +
+  return arr.map(r => '<button type="button" class="request az-req ' + (sel === r.id ? 'active' : '') + '" data-select="' + esc(r.id) + '" data-st="' + esc(r.status) + '"' + (sel === r.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '><div class="row between"><b>' + requestNumber(r) + (r.order_ref ? ' · ' + esc(r.order_ref) : '') + '</b>' + pill(r) + '</div>' +
+    '<small>' + esc(r.client.razon_social) + ' · ' + esc(origin(r)) + (meId && r.assigned_approver_id && r.assigned_approver_id !== meId && r.status === 'PENDIENTE' ? ' · asignada a ' + esc(String(r.assigned_approver || '').split(' — ')[0]) : '') + (r.status === 'REVISION' && r.review ? ' · revisa ' + esc(String(r.review.by || '').split(' — ')[0]) : '') + '</small>' +
     '<div class="row between"><div class="amount">' + moneyAR((r.final_terms || r.current_terms || {}).amount) + '</div><span class="micro">' + esc(TYPE[r.kind]) + '</span></div>' +
-    (r.status === 'PENDIENTE' && pendingSince(r) ? '<small class="az-reqwait">◷ En espera hace <span data-wait-since="' + esc(pendingSince(r)) + '">' + fmtElapsed(Date.now() - Date.parse(pendingSince(r))) + '</span></small>' : '') + '</button>').join('') || '<div class="note">Sin solicitudes para este filtro.</div>';
+    (r.status === 'PENDIENTE' && pendingSince(r) ? '<small class="az-reqwait">◷ En espera hace <span data-wait-since="' + esc(pendingSince(r)) + '">' + fmtElapsed(Date.now() - Date.parse(pendingSince(r))) + '</span></small>' : '') +
+    (r.status === 'REVISION' && revSince(r) ? '<small class="az-reqwait">◷ En revisión comercial hace <span data-wait-since="' + esc(revSince(r)) + '">' + fmtElapsed(Date.now() - Date.parse(revSince(r))) + '</span></small>' : '') + '</button>').join('') || '<div class="note">Sin solicitudes para este filtro.</div>';
 }
 // detalle con el DISEÑO APROBADO (com-detail.js): estado destacado, avance, datos completos sin recortes, calendario en tabla y trazabilidad vertical
 function details(r, opts = {}) {
@@ -207,14 +209,16 @@ async function mount(api, me, host) {
   let cfg; try { cfg = await api.comConfig(); } catch (e) { $('#comMain').innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; return; }
   if(disposed)return;
   // la primera pestaña es la OPERATIVA de cada rol (el módulo abre ahí); el Historial va después de las de trabajo
-  const tabs = [cfg.can_request && ['comercial', '✎ Nueva solicitud'], cfg.can_approve && ['gerencia', '✓ Aprobaciones'], cfg.can_track && ['despacho', '◎ Seguimiento'],
-    (cfg.can_request || cfg.can_approve || cfg.is_admin) && ['historial', '▤ Historial'],
+  // 15/12: revisión comercial (revisor / Encargado comercial) y consulta total del Encargado comercial (sin Panel General: no configura)
+  const revOn = () => !!(cfg.review && cfg.review.enabled);
+  const tabs = [cfg.can_request && ['comercial', '✎ Nueva solicitud'], cfg.can_approve ? ['gerencia', '✓ Aprobaciones'] : (cfg.can_review || (cfg.can_view_all && revOn())) && ['gerencia', '✓ Revisión comercial'], cfg.can_track && ['despacho', '◎ Seguimiento'],
+    (cfg.can_request || cfg.can_approve || cfg.is_admin || cfg.can_view_all) && ['historial', '▤ Historial'],
     (cfg.can_request || cfg.can_track || cfg.is_admin) && ['preaprob', '◈ Pre-aprobaciones'],   // E-CHEQ: consulta SOLO al abrirla o buscar (sin actualización automática)
-    cfg.is_admin && ['general', '⚙ Panel General'], cfg.is_admin && ['informes', '▥ Informes']].filter(Boolean);
+    cfg.is_admin && ['general', '⚙ Panel General'], (cfg.is_admin || cfg.can_view_all) && ['informes', '▥ Informes']].filter(Boolean);
   const st = { tab: (new URLSearchParams((location.hash.split('?')[1] || '')).get('v')) || tabs[0][0], sel: null, client: null, kpi: null, type: 'FINANCIACION', search: '', open: false, invFilter: 'PENDIENTE' };
   if (!tabs.some(t => t[0] === st.tab)) st.tab = tabs[0][0];
   // HISTORIAL: filtros, alcance y posición se CONSERVAN al abrir un detalle y volver, al cambiar de pestaña y al recargar (sessionStorage, por usuario)
-  const scopes = [cfg.can_request && ['MIS', 'Mis solicitudes'], cfg.can_approve && ['BANDEJA', 'Asignadas a mí'], cfg.is_admin && ['TODAS', 'Todas']].filter(Boolean);
+  const scopes = [cfg.can_request && ['MIS', 'Mis solicitudes'], cfg.can_approve && ['BANDEJA', 'Asignadas a mí'], (cfg.is_admin || cfg.can_view_all) && ['TODAS', 'Todas']].filter(Boolean);
   const HKEY = 'okd_com_hist_v1:' + me.id, H0 = { scope: scopes.length ? scopes[0][0] : 'MIS', f: {} };
   let saved = {}; try { saved = JSON.parse(sessionStorage.getItem(HKEY) || '{}'); } catch (e) { }
   st.hist = { scope: scopes.some(x => x[0] === saved.scope) ? saved.scope : H0.scope, f: saved.f || {}, items: [], cursor: null, has_more: false, loaded: false, detail: null, scroll: 0, err: null };
@@ -249,7 +253,7 @@ async function mount(api, me, host) {
     const prev = new Map((before || []).filter(Boolean).map(x => [x.id, x.status]));
     const ch = (after || []).filter(x => x && prev.has(x.id) && prev.get(x.id) !== x.status);
     if (!ch.length) return;
-    const lbl = { PENDIENTE: 'Pendiente de aprobación', APROBADA: 'Aprobada', APROBADA_MOD: 'Aprobada con modificaciones', DEVUELTA: 'Devuelta a Comercial', RECHAZADA: 'Rechazada', CANCELADA: 'Retirada por Comercial' };
+    const lbl = { PENDIENTE: 'Pendiente de aprobación', APROBADA: 'Aprobada', APROBADA_MOD: 'Aprobada con modificaciones', DEVUELTA: 'Devuelta a Comercial', RECHAZADA: 'Rechazada', CANCELADA: 'Retirada por Comercial', REVISION: 'Pendiente de revisión comercial', DEVUELTA_REVISION: 'Modificaciones solicitadas' };
     const msg = ch.slice(0, 3).map(x => x.number + ': ' + (lbl[x.status] || x.status)).join(' · ');
     const lv = $('#comLive'); if (lv) lv.textContent = 'Cambio de estado confirmado por el servidor. ' + msg;
     toast('Estado actualizado · ' + msg);
@@ -328,7 +332,7 @@ async function mount(api, me, host) {
   function recentHtml(mine) {
     const r = st.sel && mine.find(x => x.id === st.sel);
     return '<div class="requests">' + requestList(mine, st.sel) + '</div>' +
-      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, urgent: true, sync: syncText(), actions: r.status === 'DEVUELTA' ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' : '' }) + '</div>' : '');
+      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, urgent: true, sync: syncText(), actions: r.status === 'DEVUELTA_REVISION' ? correctionHtml(r) : r.status === 'DEVUELTA' ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' : '' }) + '</div>' : '');
   }
   function wireRecent(mine) {
     st.mineSig = signature(mine); st.mine = mine;
@@ -336,6 +340,7 @@ async function mount(api, me, host) {
     box.querySelectorAll('[data-select]').forEach(b => b.onclick = () => { st.sel = b.dataset.select; box.innerHTML = recentHtml(st.mine); wireRecent(st.mine); const d = box.querySelector('.az'); if (d && window.innerWidth < 950) d.scrollIntoView({ block: 'start' }); });
     const r = st.sel && mine.find(x => x.id === st.sel);
     if (r) wireUrgent(r, 'comercial');   // «Solicitar aprobación urgente» de SU solicitud (el servidor verifica que sea suya y esté pendiente)
+    if (r && r.status === 'DEVUELTA_REVISION') wireCorrection(r, () => refreshRecent(true));
     if (r && r.status === 'DEVUELTA') {
       const go = async ok => { try { await api.comRespond(r.id, r.version, ok, $('#rComment').value.trim()); toast(ok ? 'Cambios aceptados: la solicitud volvió a Gerencia.' : 'Solicitud retirada.'); await refreshRecent(true); } catch (e) { toast(errMsg(e), true); } };
       $('#rAccept').onclick = () => go(true); $('#rWithdraw').onclick = () => go(false);
@@ -348,6 +353,7 @@ async function mount(api, me, host) {
     learnSkew(mine);
     if (!force && signature(mine) === st.mineSig) return;
     if (!force && $('#rComment') && $('#rComment').value.trim()) return;   // hay un comentario escrito: no se pisa
+    if (!force && $('[data-rv-fix][data-dirty]')) return;   // corrección a medio escribir: no se pisa
     announce(st.mine, mine); box.innerHTML = recentHtml(mine); wireRecent(mine);
   }
   async function vComercial(m) {
@@ -371,7 +377,7 @@ async function mount(api, me, host) {
       (st.type === 'FINANCIACION' ? calForm('c', { k: 1, freq: '', first: '', base: arDate() })
         : '<label class="field"><span>VENCIMIENTO DEL E-CHEQ</span><input class="input" type="date" id="cDue" min="' + today + '" max="' + addDays(today, s.cheq_max_days) + '"></label><label class="field"><span>EMISOR (vacío = el mismo cliente)</span><input class="input" id="cIssuer" placeholder="Nombre del emisor"></label><label class="field"><span>CUIT DEL EMISOR</span><input class="input" id="cIssuerCuit" inputmode="numeric" placeholder="Opcional"></label>') +
       '<label class="field spanall"><span>OBSERVACIONES (opcional)</span><textarea class="input" id="cNotes" rows="2" maxlength="600" placeholder="Información adicional para quien autoriza"></textarea></label></div>' +
-      '<button class="btn primary wfull" type="button" id="cSend"' + (a ? '' : ' disabled') + '>Enviar solicitud a ' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : 'aprobación') + '</button>' +
+      '<button class="btn primary wfull" type="button" id="cSend"' + (a ? '' : ' disabled') + '>' + (revOn() && !cfg.review.absent_now && cfg.review.reviewer && String(cfg.review.reviewer).split(' — ')[0] !== me.full_name ? 'Enviar solicitud a revisión de ' + esc(String(cfg.review.reviewer).split(' — ')[0]) : 'Enviar solicitud a ' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : 'aprobación')) + '</button>' +
       '<p class="micro">El correo al aprobador queda preparado (sin envío real hasta su autorización). La alerta interna le llega al instante.</p></section>' +
       '<section class="card"><div class="sectionhead"><h2>Recientes</h2><button class="btn outline" type="button" id="goHist">▤ Ver historial completo</button></div><div id="cRecent">' + recentHtml(mine) + '</div></section></div>';
     host.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { st.type = b.dataset.type; render(); });
@@ -442,7 +448,7 @@ async function mount(api, me, host) {
     };
   }
   // ---------- HISTORIAL COMPLETO (paginación por cursor en el servidor; el alcance lo decide el servidor) ----------
-  const HST = ['PENDIENTE', 'DEVUELTA', 'APROBADA', 'APROBADA_MOD', 'RECHAZADA', 'CANCELADA'];
+  const HST = ['PENDIENTE', 'DEVUELTA', 'APROBADA', 'APROBADA_MOD', 'RECHAZADA', 'CANCELADA', ...(cfg.review ? ['REVISION', 'DEVUELTA_REVISION'] : [])];
   // N-V4-04: cada búsqueda nueva (filtros, alcance, limpiar) recibe un NÚMERO DE CONSULTA; toda respuesta de una consulta anterior se DESCARTA
   // (no toca filas, cursor ni estado) y «Cargar más» no se superpone ni mezcla cursores de otra búsqueda
   async function histLoad(reset) {
@@ -500,8 +506,11 @@ async function mount(api, me, host) {
     if (disposed || st.locked || seq !== st.viewSeq || !H.detail || H.detail.id !== id) return;
     H.detailSig = r ? signature(r) : null; H.detailR = r;
     m.innerHTML = '<button class="btn outline" type="button" id="hBack">← Volver al listado</button>' +
-      (err ? '<div class="note warn" style="margin-top:10px">' + esc(err) + '</div>' : '<div style="margin-top:12px" class="card az-card">' + details(r, { notes: true, urgent: !!urgWho(), sync: syncText() }) + '</div>');
+      (err ? '<div class="note warn" style="margin-top:10px">' + esc(err) + '</div>' : '<div style="margin-top:12px" class="card az-card">' + details(r, { notes: true, urgent: !!urgWho(), sync: syncText(),
+        actions: r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine ? correctionHtml(r) : revActionsHtml(r) }) + '</div>');
     if (r && urgWho()) wireUrgent(r, urgWho());
+    if (r && r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine) wireCorrection(r, () => histDetail(m));
+    if (r) wireRevActions(r, () => histDetail(m));
     $('#hBack').onclick = () => { H.detail = null; H.detailSig = null; H.restoreScroll = H.scroll; render(); };   // vuelve SIN recargar: mismos filtros, mismo listado y posición
   }
   // quién pide la urgencia desde el Historial: el Comercial en «Mis solicitudes»; Despacho/Administrador como en Seguimiento
@@ -521,14 +530,14 @@ async function mount(api, me, host) {
     const el = fid && $('#' + fid); if (el) { el.focus({ preventScroll: true }); if (caret != null && el.setSelectionRange) try { el.setSelectionRange(caret, caret); } catch (e) { } }
   }
   async function refreshInbox() {
-    const q = st.inboxSeq = (st.inboxSeq || 0) + 1, all = await api.comList('BANDEJA', st.invFilter === 'TODAS' ? null : st.invFilter);
+    const q = st.inboxSeq = (st.inboxSeq || 0) + 1, all = await inboxLoad();
     if (disposed || q !== st.inboxSeq || st.tab !== 'gerencia') return;
     learnSkew(all); st.inboxPrevLost = st.inboxLost; await resolveLostInbox(all); if (disposed || q !== st.inboxSeq) return;
     if (signature(all) + signature(st.inboxLost) === st.inboxSig) return;
     const mod = $('#comModal [data-dec-for]');
     if (mod) {   // ventana de decisión ABIERTA: no se cierra ni se pisa; si SU solicitud cambió, se avisa y se bloquea confirmar
       const rid = mod.dataset.decFor, now = all.find(x => x.id === rid) || (st.inboxLost && st.inboxLost.id === rid ? st.inboxLost : null);
-      if ((!now || now.status !== 'PENDIENTE' || String(now.version) !== mod.dataset.decVersion) && !mod.querySelector('[data-dec-stale]')) {
+      if ((!now || now.status !== (mod.dataset.decStatus || 'PENDIENTE') || String(now.version) !== mod.dataset.decVersion) && !mod.querySelector('[data-dec-stale]')) {
         mod.insertAdjacentHTML('afterbegin', '<div class="note warn" data-dec-stale role="alert"><b>Esta solicitud cambió en el servidor' + (now ? ' (estado actual: ' + esc((ST[now.status] || [, now.status])[1]) + ')' : '') + '.</b> Cerrá esta ventana: la decisión ya no se puede confirmar con los datos mostrados.</div>');
         mod.dataset.decStale = '1'; const g = mod.querySelector('#dGo'); if (g) { g.disabled = true; g.title = 'La solicitud cambió en el servidor. Cerrá esta ventana.'; }
       }
@@ -546,28 +555,134 @@ async function mount(api, me, host) {
   async function vGerencia(m, pre) {
     const viewSeq = st.viewSeq;
     let all = pre;
-    if (!all) { const q = st.inboxSeq = (st.inboxSeq || 0) + 1; all = await api.comList('BANDEJA', st.invFilter === 'TODAS' ? null : st.invFilter); if (disposed || q !== st.inboxSeq) return; setConn(true); learnSkew(all); }
+    if (!all) { const q = st.inboxSeq = (st.inboxSeq || 0) + 1; all = await inboxLoad(); if (disposed || q !== st.inboxSeq) return; setConn(true); learnSkew(all); }
     if (disposed || st.locked || st.tab !== 'gerencia' || viewSeq !== st.viewSeq) return;
-    const pend = all.filter(x => x.status === 'PENDIENTE').length;
+    const pend = all.filter(x => x.status === 'PENDIENTE' || x.status === 'REVISION').length;
     let r = st.sel && all.find(x => x.id === st.sel), lost = null;
     if (st.sel && !r && st.inboxLost && st.inboxLost.id === st.sel) r = lost = st.inboxLost; else if (!r) { st.inboxLost = null; r = all[0]; }
     st.sel = r ? r.id : null; st.inboxL = all; st.inboxSig = signature(all) + signature(st.inboxLost);
-    let fin = ''; if (r) { try { const f = await api.comClientFinance(r.client.id); if (f && f.cc_disponible !== undefined) { const nv = f.cc_verificacion !== 'VERIFICADO';   // punto 4: el saldo importado se muestra con su ORIGEN y su estado de VERIFICACIÓN
+    let fin = ''; if (r && cfg.can_approve) { try { const f = await api.comClientFinance(r.client.id); if (f && f.cc_disponible !== undefined) { const nv = f.cc_verificacion !== 'VERIFICADO';   // punto 4: el saldo importado se muestra con su ORIGEN y su estado de VERIFICACIÓN
         fin = '<div class="fin-box" data-cc-verif="' + (nv ? 'NO_VERIFICADO' : 'VERIFICADO') + '"><span class="label">SALDO DE CUENTA CORRIENTE INFORMADO POR CIANBOX · ' + (nv ? '<b style="color:#b42318">NO VERIFICADO (no conciliado)</b>' : 'VERIFICADO') + '</span>' +
           '<div><b>' + (f.cc_disponible ? money(f.cc_saldo) : 'Sin dato') + '</b> <small class="micro">· corte ' + esc(f.cc_fecha_corte || when(f.cc_fecha)) + (f.cc_archivo ? ' · archivo ' + esc(f.cc_archivo) : '') + '</small></div>' +
           '<small class="micro">Complementario: no es facturación ni el importe solicitado o autorizado.</small>' +
           (f.pendientes && f.pendientes.length ? '<small class="micro">Saldo informado por comprobante' + (nv ? ' (no verificado)' : '') + ': ' + f.pendientes.slice(0, 6).map(p => esc(p.comprobante) + ' ' + money(p.saldo)).join(' · ') + '</small>' : '') + '</div>'; } } catch (e) { if (isForbidden(e)) throw e; } }
     if (disposed || st.locked || st.tab !== 'gerencia' || viewSeq !== st.viewSeq) return;
     const sup = r && r.assigned_approver_id !== me.id;
-    const actions = r && r.status === 'PENDIENTE' ? (sup ? '<div class="note warn" style="margin-top:12px">Asignada a <b>' + esc(r.assigned_approver) + '</b>. Vas a resolver como <b>Administrador General (suplencia)</b>: queda registrado.</div>' : '') +
-      '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn primary" type="button" data-dec="APROBAR">✓ Aprobar</button><button class="btn secondary" type="button" data-dec="APROBAR_CON_CAMBIOS">Aprobar con cambios</button><button class="btn outline" type="button" data-dec="DEVOLVER">Devolver</button><button class="btn danger" type="button" data-dec="RECHAZAR">Rechazar</button></div>' : '';
-    m.innerHTML = head('ROL GERENCIA / TESORERÍA', 'Aprobaciones recibidas', cfg.is_admin ? 'Como Administrador General ves también las pendientes de otros aprobadores y podés resolverlas (suplencia).' : 'Solicitudes asignadas a vos. Cada decisión queda en la trazabilidad.',
-      '<span class="pill pending">' + pend + ' pendientes</span>') +
-      '<div class="grid two az-layout"><section class="card"><div class="sectionhead"><h2>Bandeja de solicitudes</h2><select id="gFilter"><option value="PENDIENTE"' + (st.invFilter === 'PENDIENTE' ? ' selected' : '') + '>Pendientes</option><option value="TODAS"' + (st.invFilter === 'TODAS' ? ' selected' : '') + '>Todas</option></select></div>' +
+    const actions = r && r.status === 'PENDIENTE' && cfg.can_approve ? (sup ? '<div class="note warn" style="margin-top:12px">Asignada a <b>' + esc(r.assigned_approver) + '</b>. Vas a resolver como <b>Administrador General (suplencia)</b>: queda registrado.</div>' : '') +
+      '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn primary" type="button" data-dec="APROBAR">✓ Aprobar</button><button class="btn secondary" type="button" data-dec="APROBAR_CON_CAMBIOS">Aprobar con cambios</button><button class="btn outline" type="button" data-dec="DEVOLVER">Devolver</button><button class="btn danger" type="button" data-dec="RECHAZAR">Rechazar</button></div>' : revActionsHtml(r);
+    const revMode = revOn(), soloRev = !cfg.can_approve;
+    m.innerHTML = (soloRev ? head('REVISIÓN COMERCIAL', 'Revisión comercial previa a Administración', cfg.can_review ? 'Revisá cada solicitud: aprobala y enviala a Administración, devolvela para modificar o rechazala. Tu aprobación no habilita el despacho.' : 'Consulta de las solicitudes del módulo comercial (solo lectura).', '<span class="pill pending">' + pend + ' pendientes</span>')
+      : head('ROL GERENCIA / TESORERÍA', 'Aprobaciones recibidas', cfg.is_admin ? 'Como Administrador General ves también las pendientes de otros aprobadores y podés resolverlas (suplencia).' + (revMode ? ' Con la revisión comercial activa ves también las que están en revisión (sin avisos ni alarmas en esa etapa).' : '') : 'Solicitudes asignadas a vos. Cada decisión queda en la trazabilidad.',
+      '<span class="pill pending">' + pend + ' pendientes</span>')) +
+      (revMode && (soloRev || cfg.is_admin) ? revInfoHtml() : '') +
+      '<div class="grid two az-layout"><section class="card"><div class="sectionhead"><h2>Bandeja de solicitudes</h2>' + (revMode ? '<select id="gFilter">' + REV_FILTERS.map(([k, l]) => '<option value="' + k + '"' + (revFilter() === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>'
+        : '<select id="gFilter"><option value="PENDIENTE"' + (st.invFilter === 'PENDIENTE' ? ' selected' : '') + '>Pendientes</option><option value="TODAS"' + (st.invFilter === 'TODAS' ? ' selected' : '') + '>Todas</option></select>') + '</div>' +
       '<div class="requests">' + requestList(all, r && r.id, me.id) + '</div></section><section class="card" id="gDetail">' + (lost ? '<div class="note warn" data-az-lost style="margin-bottom:12px">La solicitud ' + esc(lost.number) + ' cambió de estado y ya no figura en «Pendientes». Se sigue mostrando hasta que elijas otra.</div>' : '') + (r ? details(r, { kpi: true, finance: fin, actions, notes: true, sync: syncText() }) : '<p class="micro">Sin solicitudes.</p>') + '</section></div>';
-    $('#gFilter').onchange = e => { st.invFilter = e.target.value; st.sel = null; st.inboxLost = null; render(); };
+    $('#gFilter').onchange = e => { if (revMode) st.revFilter = e.target.value; else st.invFilter = e.target.value; st.sel = null; st.inboxLost = null; render(); };
+    if (r) wireRevActions(r, () => render());
     host.querySelectorAll('[data-select]').forEach(b => b.onclick = () => { st.sel = b.dataset.select; st.inboxLost = null; vGerencia(m, st.inboxL).then(() => { const d = $('#gDetail'); if (d && window.innerWidth < 950) d.scrollIntoView({ block: 'start' }); }); });
     host.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => decide(r, b.dataset.dec));
+  }
+  // ---------- REVISIÓN COMERCIAL previa a Administración (15/12) · todo lo valida el servidor ----------
+  const REV_FILTERS = [['PENDIENTES', 'Pendientes (revisión + Administración)'], ['REVISION', 'Pendientes de revisión comercial'], ['ADMINISTRACION', 'Pendientes de Administración'],
+    ['DEVUELTAS', 'Devueltas'], ['APROBADAS', 'Aprobadas'], ['RECHAZADAS', 'Rechazadas'], ['TODAS', 'Todas']];
+  function revFilter() { return st.revFilter || (cfg.can_approve ? 'PENDIENTES' : 'REVISION'); }
+  // UNA consulta por actualización (la misma frecuencia de siempre): con la revisión activa, la bandeja con filtros; si no, la de siempre
+  function inboxLoad() { return revOn() && api.comInbox ? api.comInbox(revFilter(), 50) : api.comList('BANDEJA', st.invFilter === 'TODAS' ? null : st.invFilter); }
+  function revInfoHtml() { const rv = cfg.review || {};
+    return '<div class="note' + (rv.absent_now ? ' warn' : '') + '" data-rv-info style="margin-bottom:12px">Revisión comercial: <b>' + esc(String(rv.reviewer || '—').split(' — ')[0]) + '</b> · ' + (rv.absent_now ? '<b>AUSENTE</b>: las solicitudes pasan directo a Administración' : 'disponible') +
+      (cfg.can_view_all && !cfg.is_admin ? ' · configuración solo de consulta (la modifica Administración)' : '') + '</div>'; }
+  const canRevAct = r => !!r && r.status === 'REVISION' && !!cfg.can_review && !(r.review && r.review.mine);
+  function revActionsHtml(r) {
+    if (!r || r.status !== 'REVISION') return '';
+    if (canRevAct(r)) return '<div class="rv-actions" data-rv-actions><button class="btn primary" type="button" data-rv="APROBAR">✓ Aprobar y enviar a Administración</button>' +
+      '<button class="btn outline" type="button" data-rv="DEVOLVER">↩ Devolver para modificar</button><button class="btn danger" type="button" data-rv="RECHAZAR">✕ Rechazar definitivamente</button></div>' +
+      '<p class="micro" style="margin-top:6px">Aprobar la envía a Administración con el circuito vigente; NO habilita el despacho.</p>';
+    if (cfg.is_admin) return '<div class="note" style="margin-top:12px" data-rv-admin>Pendiente de la revisión comercial de <b>' + esc(String((r.review && r.review.by) || '—').split(' — ')[0]) + '</b>. Administración la ve, pero no recibe avisos ni alarmas en esta etapa.</div>' +
+      '<div class="rv-actions"><button class="btn outline" type="button" data-rv-take>⚑ Intervenir y tomar la solicitud</button></div>';
+    if (r.review && r.review.mine && cfg.can_review) return '<div class="note" style="margin-top:12px">Es tu propia solicitud: no podés revisarla.</div>';
+    return '';
+  }
+  function wireRevActions(r, after) {
+    host.querySelectorAll('[data-rv]').forEach(b => b.onclick = () => revDecide(r, b.dataset.rv, after));
+    const tk = host.querySelector('[data-rv-take]'); if (tk) tk.onclick = () => revTake(r, after);
+  }
+  function revModal(r, title, body, label, cls, go) {
+    $('#comModal').innerHTML = '<div class="modalbg"><div class="modal" data-dec-for="' + esc(r.id) + '" data-dec-version="' + esc(r.version) + '" data-dec-status="REVISION"><div class="sectionhead"><h2>' + title + ' · ' + esc(r.number) + '</h2><button class="btn outline" type="button" data-close>✕</button></div>' +
+      '<p>' + money((r.current_terms || {}).amount) + ' · ' + terms(r.kind, r.current_terms || {}) + '</p>' + body + '<button class="btn ' + cls + ' wfull" type="button" id="rvGo">' + label + '</button></div></div>';
+    $('[data-close]').onclick = () => { $('#comModal').innerHTML = ''; tick(); };
+    $('#rvGo').onclick = async () => { if ($('#comModal [data-dec-stale]')) { toast('La solicitud cambió en el servidor. Cerrá esta ventana.', true); return; } const b = $('#rvGo'); b.disabled = true;
+      try { await go(); $('#comModal').innerHTML = ''; await after(); }
+      catch (e) { if (isForbidden(e) && !/revis|propia|Administrador/i.test(errMsg(e))) { lockOut(); return; } toast(errMsg(e), true); if (/CONFLICT/.test(String(e.message))) { $('#comModal').innerHTML = ''; await after(); } else if ($('#rvGo')) $('#rvGo').disabled = false; } };
+  }
+  function revDecide(r, dec, after) {
+    const T = { APROBAR: ['Aprobar y enviar a Administración', 'Observación para Administración (opcional)', 'primary', 'Aprobar y enviar a Administración'], DEVOLVER: ['Devolver para modificar', 'Qué tiene que modificar el comercial (obligatorio)', 'outline', 'Devolver al comercial'],
+      RECHAZAR: ['Rechazar definitivamente', 'Motivo del rechazo (obligatorio)', 'danger', 'Rechazar definitivamente'] }[dec];
+    revModal(r, T[0], '<label class="field"><span>' + T[1].toUpperCase() + '</span><textarea class="input" id="rvReason" rows="2" maxlength="400"></textarea></label>' +
+      (dec === 'RECHAZAR' ? '<p class="micro">Finaliza la solicitud. Si el comercial la necesita, deberá generar una nueva.</p>' : dec === 'APROBAR' ? '<p class="micro">Pasa al aprobador administrativo con sus horarios, reemplazos y alarmas. No habilita el despacho.</p>' : ''), T[3], T[2],
+      async () => { const why = $('#rvReason').value.trim(); if (dec !== 'APROBAR' && why.length < 5) throw new Error('Indicá el motivo.');
+        const x = await api.comReviewDecide(r.id, r.version, dec, why || null);
+        toast(dec === 'APROBAR' ? 'Revisión aprobada: ' + r.number + ' pasó a Administración' + (x && x.approver ? ' (' + String(x.approver).split(' — ')[0] + ')' : '') + '.' : dec === 'DEVOLVER' ? 'Devuelta al comercial para modificar.' : 'Solicitud rechazada definitivamente.'); });
+  }
+  function revTake(r, after) {
+    revModal(r, 'Intervenir la revisión comercial', '<div class="note warn">La solicitud deja la revisión de <b>' + esc(String((r.review && r.review.by) || '—').split(' — ')[0]) + '</b>, se cancela su alarma y pasa al circuito administrativo. Queda registrado en la auditoría.</div>' +
+      '<label class="field"><span>MOTIVO DE LA INTERVENCIÓN (obligatorio)</span><textarea class="input" id="rvReason" rows="2" maxlength="400"></textarea></label>', 'Intervenir y tomar la solicitud', 'primary',
+      async () => { const why = $('#rvReason').value.trim(); if (why.length < 5) throw new Error('Indicá el motivo de la intervención.'); await api.comReviewTakeover(r.id, r.version, why); toast('Intervención registrada: ' + r.number + ' pasó a Administración.'); });
+  }
+  // el COMERCIAL corrige la MISMA solicitud (mismo número) y la reenvía a revisión: los datos vienen cargados, solo cambia lo pedido
+  function correctionHtml(r) {
+    const t = r.current_terms || {}, s = cfg.settings, base = arDate(r.created_at), ev = [...(r.timeline || [])].reverse().find(e => e.kind === 'REVISION_DEVUELTA');
+    return '<div class="card" data-rv-fix style="margin-top:12px"><h3 class="az-h3">Corregir y reenviar a revisión</h3>' + (ev && ev.reason ? '<div class="note warn"><b>Pedido de la revisión comercial:</b> ' + esc(ev.reason) + '</div>' : '') + '<div class="fg">' +
+      '<label class="field"><span>IMPORTE</span><input class="input" id="vAmount" inputmode="decimal" value="' + esc(String(t.amount ?? '').replace('.', ',')) + '"></label>' +
+      (r.kind === 'FINANCIACION' ? calForm('v', { k: Number(t.installments) || 1, freq: t.frequency || (t.installments > 1 ? 'SEMANAL' : ''), first: t.first_due || (t.schedule && t.schedule[0] && t.schedule[0].due), base })
+        : '<label class="field"><span>VENCIMIENTO DEL E-CHEQ</span><input class="input" type="date" id="vDue" value="' + esc(t.due_date || '') + '" min="' + base + '" max="' + addDays(base, s.cheq_max_days) + '"></label>' +
+          '<label class="field"><span>EMISOR (vacío = el mismo cliente)</span><input class="input" id="vIssuer" value="' + esc(t.issuer_is_client ? '' : (t.issuer_name || '')) + '"></label>' +
+          '<label class="field"><span>CUIT DEL EMISOR</span><input class="input" id="vIssuerCuit" inputmode="numeric" value="' + esc(t.issuer_is_client ? '' : (t.issuer_cuit || '')) + '"></label>') +
+      '<label class="field spanall"><span>OBSERVACIONES</span><textarea class="input" id="vNotes" rows="2" maxlength="600">' + esc(r.notes || '') + '</textarea></label>' +
+      '<label class="field spanall"><span>COMENTARIO PARA LA REVISIÓN (opcional)</span><input class="input" id="vComment" maxlength="300"></label></div>' +
+      '<button class="btn primary wfull" type="button" id="vSend">Reenviar a revisión · ' + esc(r.number) + '</button></div>';
+  }
+  function wireCorrection(r, after) {
+    const box = $('[data-rv-fix]'); if (!box) return; box.addEventListener('input', () => box.setAttribute('data-dirty', '1'));
+    const amt = () => parseImporte($('#vAmount').value); let cal = null;
+    const upd = r.kind === 'FINANCIACION' && $('#vSched') ? calWire('v', arDate(r.created_at), amt, c => { cal = c; $('#vSend').disabled = !c.ok; $('#vSend').title = c.ok ? '' : c.error.message; }) : null;
+    if (upd) { $('#vAmount').oninput = upd; upd(); }
+    $('#vSend').onclick = async () => {
+      const amount = amt(); if (!amount) { toast('Ingresá el importe.', true); return; }
+      if (r.kind === 'FINANCIACION' && !(cal && cal.ok)) { toast(cal ? cal.error.message : 'Completá el calendario de pago.', true); return; }
+      const k = Number($('#vInst') ? $('#vInst').value : 0);
+      const t = r.kind === 'FINANCIACION' ? { amount, installments: k, first_due: $('#vFirst').value, ...(k > 1 ? { frequency: $('#vFreq').value } : {}) } : { amount, due_date: $('#vDue').value, issuer_name: $('#vIssuer').value.trim(), issuer_cuit: $('#vIssuerCuit').value.trim() };
+      const b = $('#vSend'); b.disabled = true;
+      try { const x = await api.comReviewResubmit(r.id, r.version, t, $('#vNotes').value.trim(), $('#vComment').value.trim());
+        toast('Solicitud ' + r.number + ' corregida y reenviada' + (x && x.status === 'REVISION' ? ' a revisión comercial.' : ' a Administración.')); box.removeAttribute('data-dirty'); await after(); }
+      catch (e) { if (isForbidden(e)) { lockOut(); return; } toast(errMsg(e), true); b.disabled = false; if (/CONFLICT/.test(String(e.message))) { box.removeAttribute('data-dirty'); await after(); } }
+    };
+  }
+  // Panel General (solo Administración): responsable, interruptor y ausencia — misma lógica visual que la alarma y los reemplazos
+  const dtl = v => { if (!v) return ''; const d = new Date(v); return Number.isFinite(d.getTime()) ? new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''; };
+  function revPanelHtml(rv) {
+    const ab = rv.absence || {};
+    return '<section class="card" style="margin-top:14px" data-rv-panel><div class="sectionhead"><h2>Revisión comercial previa a Administración</h2><span class="micro">Comercial → Revisión → Administración → Resultado</span></div>' +
+      '<div class="rv-config"><dl><div><dt>Estado</dt><dd data-rv-estado>' + (rv.enabled ? 'ENCENDIDA' : 'APAGADA (circuito anterior)') + '</dd></div><div><dt>Responsable</dt><dd>' + esc(String(rv.reviewer || '—').split(' — ')[0]) + '</dd></div>' +
+      '<div><dt>Ahora</dt><dd>' + (rv.absent_now ? 'Ausente' : 'Disponible') + '</dd></div><div><dt>Pendientes de revisión</dt><dd>' + (rv.pending ?? 0) + '</dd></div><div><dt>Devueltas al comercial</dt><dd>' + (rv.returned ?? 0) + '</dd></div></dl></div>' +
+      '<div class="fg" style="margin-top:10px"><label class="field spanall"><span><input type="checkbox" id="rvOn"' + (rv.enabled ? ' checked' : '') + '> Revisión comercial ACTIVA para las solicitudes NUEVAS (apagada = funcionamiento anterior; las pendientes pasan a Administración)</span></label>' +
+      '<label class="field"><span>RESPONSABLE DE LA REVISIÓN</span><select id="rvUser"><option value="">— elegí —</option>' + (rv.candidates || []).map(u => '<option value="' + esc(u.id) + '"' + (u.id === rv.reviewer_id ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select></label>' +
+      '<label class="field"><span>DISPONIBILIDAD</span><select id="rvAbs"><option value="0"' + (ab.manual ? '' : ' selected') + '>Disponible</option><option value="1"' + (ab.manual ? ' selected' : '') + '>Ausente</option></select></label>' +
+      '<label class="field"><span>AUSENCIA · INICIO (opcional)</span><input class="input" type="datetime-local" id="rvFrom" value="' + dtl(ab.from) + '"></label>' +
+      '<label class="field"><span>AUSENCIA · FIN (opcional)</span><input class="input" type="datetime-local" id="rvTo" value="' + dtl(ab.to) + '"></label>' +
+      '<label class="field spanall"><span>MOTIVO DE LA AUSENCIA</span><input class="input" id="rvReasonAbs" maxlength="200" value="' + esc(ab.reason || '') + '"></label></div>' +
+      '<p class="micro">Ausente: las nuevas pasan directo a Administración y las pendientes se derivan («Revisión comercial omitida por ausencia»). Al terminar, las nuevas vuelven a la revisión; las derivadas quedan en Administración. Sin tareas programadas nuevas.</p>' +
+      '<button class="btn outline" type="button" id="rvSave">Guardar revisión comercial</button> <span class="micro" id="rvRes">' + (rv.updated_at ? 'Último cambio: ' + esc(String(rv.updated_by || '').split(' — ')[0]) + ' · ' + azFechaHora(rv.updated_at) : '') + '</span></section>';
+  }
+  function wireRevPanel(rv, after) {
+    $('#rvSave').onclick = async () => {
+      const iso = v => v ? new Date(v).toISOString() : '';
+      const p = { enabled: $('#rvOn').checked, reviewer: $('#rvUser').value || '', absent: $('#rvAbs').value === '1', from: iso($('#rvFrom').value), to: iso($('#rvTo').value), reason: $('#rvReasonAbs').value.trim() };
+      if (p.enabled && !p.reviewer) { toast('Elegí el responsable de la revisión comercial.', true); return; }
+      if (p.enabled !== !!rv.enabled && !confirm(p.enabled ? '¿Encender la revisión comercial? Las solicitudes NUEVAS pasarán primero por el responsable.' : '¿Apagar la revisión comercial? Las pendientes de revisión pasan a Administración y las nuevas siguen el circuito anterior.')) return;
+      try { const r = await api.comReviewSetConfig(p); cfg = await api.comConfig(); toast('Revisión comercial guardada' + (r.derivadas ? ' · ' + r.derivadas + ' derivada(s) a Administración' : '') + ' (auditado).'); await after(); }
+      catch (e) { if (isForbidden(e) && !/Administración/.test(errMsg(e))) { lockOut(); return; } toast(errMsg(e), true); }
+    };
   }
   function decide(r, dec) {
     const t = r.current_terms, s = cfg.settings, maxK = Math.floor(s.fin_max_days / 7), base = String(r.created_at).slice(0, 10), change = ['APROBAR_CON_CAMBIOS', 'DEVOLVER'].includes(dec);
@@ -650,8 +765,11 @@ async function mount(api, me, host) {
   }
   const ROL = { COMERCIAL: 'Comercial', DESPACHO: 'Despacho', ADMINISTRADOR: 'Administrador' };
   const quien = al => esc(String(al.raised_by || '').split(' — ')[0]) + (al.raised_by_role ? ' (' + ROL[al.raised_by_role] + ')' : '');
-  function urgStatusHtml(al) {
+  function urgStatusHtml(al, r) {
     if (!al) return '';
+    // 15/12: alarma de la REVISIÓN COMERCIAL (suena solo para el responsable; no escala a Administración)
+    if (al.status === 'PENDIENTE_ATENCION' && (al.revision_comercial || (r && r.status === 'REVISION'))) return '<div class="note warn" data-urg-estado="PENDIENTE" data-urg-rev><b>Alarma de revisión comercial · Pendiente de atención</b> · ' + esc(al.number) + ' · desde el ' + hm(al.raised_at) +
+      '<br><small>Suena solo para el responsable de la revisión comercial; no escala a Administración.</small>' + urgDelivery(al.delivery) + '</div>';
     // alarma AUTOMÁTICA de nueva solicitud (14/12): nace con el circuito armado (escalated_at = raised_at) y suena por turnos de 1 minuto
     const auto = al.escalated_at && al.escalated_at === al.raised_at;
     if (al.status === 'PENDIENTE_ATENCION' && auto) return '<div class="note warn" data-urg-estado="PENDIENTE" data-urg-auto><b>Alarma automática · Pendiente de atención</b> · ' + esc(al.number) + ' · desde el ' + hm(al.raised_at) +
@@ -670,7 +788,7 @@ async function mount(api, me, host) {
     let al = null; try { al = await api.comRequestAlarm(r.id); } catch (e) { if (isForbidden(e)) { lockOut(); return; } slot.innerHTML = '<p class="micro">No se pudo consultar la alarma: ' + esc(errMsg(e)) + '</p>'; return; }
     if (disposed || !document.body.contains(slot)) return;
     const puede = r.status === 'PENDIENTE' && !(al && al.status === 'PENDIENTE_ATENCION');
-    slot.innerHTML = urgStatusHtml(al) + (puede ? '<button class="btn danger wfull" type="button" id="rUrgentBtn" style="min-height:48px">⚠ Solicitar aprobación urgente</button>' : '');
+    slot.innerHTML = urgStatusHtml(al, r) + (puede ? '<button class="btn danger wfull" type="button" id="rUrgentBtn" style="min-height:48px">⚠ Solicitar aprobación urgente</button>' : '');
     if (puede) $('#rUrgentBtn').onclick = () => openUrgent(r, who);
   }
   function openUrgent(r, who = 'despacho') {
@@ -719,8 +837,9 @@ async function mount(api, me, host) {
     if (disposed || st.locked || seq !== st.viewSeq) return;
     const a = d.alarm, r = d.request; st.alSig = alSig(d); st.alD = d;
     m.innerHTML = head('DESDE LA ALARMA URGENTE', 'Autorización ' + esc(r.number), 'Abierta desde la alarma ' + esc(a.number) + '. Atender la alarma no aprueba ni rechaza: la decisión comercial se toma aparte.', '<button class="btn outline" type="button" id="aBack">← Volver</button>') +
-      '<section class="card" data-alarma-sol="' + esc(r.id) + '">' + urgStatusHtml({ ...a, raised_by: a.raised_by, attended_by: a.attended_by }) + details(r, { sync: syncText() }) + '</section>';
+      '<section class="card" data-alarma-sol="' + esc(r.id) + '">' + urgStatusHtml({ ...a, raised_by: a.raised_by, attended_by: a.attended_by }, r) + details(r, { sync: syncText(), notes: true, kpi: !!a.revision_comercial, actions: revActionsHtml(r) }) + '</section>';
     $('#aBack').onclick = () => { location.hash = '#/autorizaciones'; };
+    wireRevActions(r, () => vAlarmaSol(m, alarmId));
   }
   const alSig = d => signature(d.request) + '|' + (d.alarm && [d.alarm.status, d.alarm.version, d.alarm.escalated_at, d.alarm.attended_at].join(','));
   async function refreshAlarmSol(alarmId) {
@@ -734,6 +853,7 @@ async function mount(api, me, host) {
     const [c, src, ap, al, ps] = await Promise.all([api.comConfig(), api.comSourcesStatus(), api.comApprovers(), api.comAlarmSettings ? api.comAlarmSettings().catch(e => { if (isForbidden(e)) throw e; return null; }) : null, api.comAlarmPushStatus ? api.comAlarmPushStatus().catch(e => { if (isForbidden(e)) throw e; return null; }) : null]), s = c.settings; cfg = c;
     if (disposed || st.locked || st.tab !== 'general' || viewSeq !== st.viewSeq) return;
     const mailSettings = api.comMailSettings ? await api.comMailSettings().catch(e => { if (isForbidden(e)) throw e; return null; }) : null;
+    const rv = cfg.review && api.comReviewConfig ? await api.comReviewConfig().catch(e => { if (isForbidden(e)) throw e; return null; }) : null;   // 15/12: solo al abrir el Panel
     if (disposed || st.locked || st.tab !== 'general' || viewSeq !== st.viewSeq) return;
     const alI = (al && al.initial_user) || '', alE = new Set((al && al.escalation_users) || []);   // B-AL-03: lo GUARDADO se muestra seleccionado
     const opts = sel => '<option value="">— sin asignar —</option>' + ap.map(u => '<option value="' + esc(u.id) + '"' + (u.id === sel ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('');
@@ -773,10 +893,12 @@ async function mount(api, me, host) {
       '<p class="micro" id="alPush">Push con la app cerrada (dispositivos registrados): ' + (Array.isArray(ps) && ps.length ? ps.map(x => '<b>' + esc(String(x.usuario || '').split(' — ')[0]) + '</b> ' +
         (x.dispositivos_activos > 0 ? x.dispositivos_activos + ' activo(s)' : '<span style="color:#b42318">ninguno</span>')).join(' · ') : '—') + '. El sonido de la app no reemplaza la suscripción push.</p>' +
       '<button class="btn outline" type="button" id="alSave">Guardar destinatarios</button> <span class="micro" id="alRes"></span></section>' +
+      (rv ? revPanelHtml(rv) : '') +
       renderMailPanel(mailSettings) +
       '<section class="card" style="margin-top:14px"><div class="sectionhead"><h2>Padrón de clientes</h2><span class="micro">listado_clientes.xlsx · sin duplicar, con historial</span></div><input type="file" id="pFile" accept=".xlsx,.xls"><div id="pRes" class="micro"></div></section>' +
       '<section class="card" style="margin-top:14px"><div class="sectionhead"><h2>Score externo · futuro</h2></div><p class="micro">XFact / Veraz: integración preparada para el futuro. No se consulta ningún servicio externo ni se simula una consulta oficial.</p></section>';
     wireMailPanel(host, api, () => render());
+    if (rv) wireRevPanel(rv, () => vGeneral(m));
     $('#sSave').onclick = async () => { try { cfg.settings = await api.comSetSettings({ kpi_months: Number($('#sMonths').value), floor_pct: Number($('#sFloor').value), ceiling_pct: Number($('#sCeil').value), kpi_partial_rule: $('#sRule').value, kpi_source_verified: $('#sVerified').checked }); toast('Parámetros guardados.'); } catch (e) { toast(errMsg(e), true); } };
     host.querySelectorAll('[data-route]').forEach(sel => sel.onchange = async () => { try { await api.comSetRouting(sel.dataset.route, sel.value || null); toast('Aprobador actualizado.'); } catch (e) { toast(errMsg(e), true); render(); } });
     host.querySelectorAll('[data-asg]').forEach(b => b.onclick = async () => { const tr = b.closest('tr'); try { await api.comSetAssignment(tr.dataset.u, tr.querySelector('[data-ch]').value, tr.querySelector('[data-br]').value, tr.querySelector('[data-ca]').value); toast('Asignación guardada.'); } catch (e) { toast(errMsg(e), true); } });

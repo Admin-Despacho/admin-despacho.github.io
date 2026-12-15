@@ -43,6 +43,8 @@ export function demoSeed() {
       u('u-com-mc', 'Comercial Montecaseros', 'comercial.montecaseros@okdespacho.demo', 'COMERCIAL', 'ACTIVO', [], 8),
       u('u-com-sj', 'Comercial San Juan', 'comercial.sanjuan@okdespacho.demo', 'COMERCIAL', 'ACTIVO', [], 8),
       u('u-com-hernan', 'Hernán Arcar', 'hernan@okdespacho.demo', 'COMERCIAL', 'ACTIVO', [], 8),
+      u('u-com-maxi', 'Maxi Revisión Demo', 'maxi@okdespacho.demo', 'COMERCIAL', 'ACTIVO', [], 8),   // 15/12: revisión comercial (demo, ficticio)
+      u('u-com-encargado', 'Encargado Comercial Demo', 'encargado@okdespacho.demo', 'ENCARGADO_COMERCIAL', 'ACTIVO', [], 8),
       Object.assign(u('u-wilfredo', 'Wilfredo Guzmán', 'wilfredo@okdespacho.demo', 'SOLO_LECTURA', 'ACTIVO', [], 8), { permission_overrides: { 'com.approve': true } }),
       u('u-franco', 'Franco Gutiérrez', 'franco@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),
       u('u-gabriela', 'Gabriela Brandani', 'gabriela@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),

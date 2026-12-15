@@ -2,13 +2,14 @@
 // Edge Functions (Deno). La base de datos aplica las MISMAS reglas en SQL (migración Fase 1):
 // la pantalla nunca es la única defensa.
 
-export const ROLES = ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO', 'TRANSPORTISTA', 'TRANSPORTISTA_INTERNO', 'SOLO_LECTURA', 'COMERCIAL'];
+export const ROLES = ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO', 'TRANSPORTISTA', 'TRANSPORTISTA_INTERNO', 'SOLO_LECTURA', 'COMERCIAL', 'ENCARGADO_COMERCIAL'];
 export const ASSIGNABLE_ROLES = [...ROLES];
 
 export const ROLE_LABEL = {
   ADMIN: 'Admin General',
   SUPERVISOR_DESPACHO: 'Superior Despacho',
   COMERCIAL: 'Comercial',   // Autorizaciones comerciales
+  ENCARGADO_COMERCIAL: 'Encargado comercial',   // ve todo lo comercial (consulta), envía y acepta en la revisión comercial; no configura ni aprueba en forma definitiva
   OPERARIO_DEPOSITO: 'Operario Depósito',
   TRANSPORTISTA: 'Transportista',
   TRANSPORTISTA_INTERNO: 'Transportista interno',
@@ -37,14 +38,14 @@ export const PERMISSIONS = [
   'drafts.create', 'drafts.view_own', 'drafts.view_team', 'drafts.manage_team', 'drafts.manage_all',
   'requests.create', 'requests.view_team', 'requests.approve_team', 'requests.reject_team', 'requests.observe_team', 'requests.reassign',
   'users.assign_supervisor', 'users.manage_permissions', 'vehicles.view', 'vehicles.service_manage', 'backup.manage',
-  'com.request', 'com.approve', 'com.track', 'com.sources.upload'   // Autorizaciones comerciales
+  'com.request', 'com.approve', 'com.track', 'com.sources.upload', 'com.review', 'com.view_all'   // Autorizaciones comerciales
 ];
 // Solo Admin General puede otorgarlos (mismo criterio que public.is_sensitive_permission)
 export const SENSITIVE_PERMISSIONS = ['users.manage', 'users.manage_permissions', 'users.assign_supervisor', 'settings.manage', 'credit_notes.manage', 'audit.view', 'backup.manage',
   'identity_docs.view', 'can_manage_commercial_transport_reports', 'routes.manage_all_drafts', 'columns.apply_global'];
 
 export const ROLE_PERMISSIONS = {
-  ADMIN: PERMISSIONS.filter(p => p !== 'routes.receive_internal'),   // la asignación de hojas se habilita a la persona, nunca por rol
+  ADMIN: PERMISSIONS.filter(p => p !== 'routes.receive_internal' && p !== 'com.review'),   // 15/12: Administración INTERVIENE la revisión comercial; no es revisor   // la asignación de hojas se habilita a la persona, nunca por rol
   // RC4.1: el Superior ve SU EQUIPO por defecto (routes.view_team); "todas las hojas" (routes.view_all) solo por permiso individual de Admin
   SUPERVISOR_DESPACHO: ['routes.create', 'routes.edit', 'routes.publish', 'routes.cancel', 'routes.assign', 'routes.reassign', 'routes.view_team', 'routes.view_own',
     'internal_routes.manage', 'locations.view', 'signatures.view', 'collections.manage', 'drafts.create', 'drafts.view_own', 'drafts.view_team', 'drafts.manage_team',
@@ -54,7 +55,8 @@ export const ROLE_PERMISSIONS = {
   TRANSPORTISTA: ['routes.view_assigned', 'deliveries.update', 'deliveries.capture_signature'],
   TRANSPORTISTA_INTERNO: ['routes.view_assigned', 'internal_routes.use', 'deliveries.update', 'deliveries.capture_signature'],
   SOLO_LECTURA: ['routes.view_all'],
-  COMERCIAL: ['com.request']   // Autorizaciones comerciales: crea y consulta SUS solicitudes
+  COMERCIAL: ['com.request'],   // Autorizaciones comerciales: crea y consulta SUS solicitudes
+  ENCARGADO_COMERCIAL: ['com.request', 'com.view_all', 'com.review']   // consulta de todo el módulo + revisión comercial (sin configuración ni aprobación definitiva)
 };
 // Autorizaciones comerciales: trazabilidad para Despacho e ingesta de las cargas diarias (Operario)
 ROLE_PERMISSIONS.SUPERVISOR_DESPACHO.push('com.track'); ROLE_PERMISSIONS.OPERARIO_DEPOSITO.push('com.track', 'com.sources.upload');
@@ -75,7 +77,7 @@ export const MODULE_PERMISSIONS = {
   CONFIGURACION: ['settings.manage', 'carriers.manage', 'vehicles.manage', 'locations.manage', 'credit_notes.manage', 'columns.manage_defaults', 'columns.manage_templates', 'columns.apply_global',
     'vehicle_mileage.edit', 'vehicle_mileage.rules_manage', 'vehicle_mileage.resolve_alerts', 'vehicles.service_manage', 'backup.manage'],
   AUDITORIA: ['audit.view', 'identity_docs.view'],
-  COMERCIAL: ['com.request', 'com.approve', 'com.track', 'com.sources.upload']
+  COMERCIAL: ['com.request', 'com.approve', 'com.track', 'com.sources.upload', 'com.review', 'com.view_all']
 };
 export const moduleOf = perm => MODULES.find(m => MODULE_PERMISSIONS[m].includes(perm)) || null;
 export const roleModules = role => MODULES.filter(m => MODULE_PERMISSIONS[m].some(p => (ROLE_PERMISSIONS[role] || []).includes(p)));

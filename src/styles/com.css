@@ -248,3 +248,11 @@
 .com-app .pa-list>*,.com-app .pa-c5>*,.com-app .pa-fields>*,.com-app .pa-panel>*{min-width:0}.com-app .pa-card{max-width:100%}.com-app .pa-panel .btn{white-space:normal;max-width:100%}.com-app .pa-fields .tablewrap{max-width:100%;overflow-x:auto}
 .com-app .pa-cuits .row{flex-wrap:wrap}.com-app .pa-cuits .row .input{flex:1 1 140px;min-width:0}
 .com-app .pa-fields table.tbl{min-width:0;width:100%;table-layout:auto}.com-app .pa-fields table.tbl td{padding:7px 6px;white-space:normal;word-break:break-word}
+/* 15/12 · revisión comercial: progreso compacto en 4 etapas (2×2 en celular) y acciones del revisor */
+.com-app .az-steps.az-steps4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:580px){.com-app .az-steps.az-steps4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.com-app .rv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.com-app .rv-actions .btn{flex:1 1 180px;min-height:44px}
+.com-app .rv-config dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0}
+.com-app .rv-config dt{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.com-app .rv-config dd{margin:0;font-weight:700}

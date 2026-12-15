@@ -1,0 +1,122 @@
+{
+  "solicitudes_por_caso": 20,
+  "apagada": {
+    "por_solicitud": {
+      "com_requests": {
+        "filas": 1,
+        "bytes": 1724
+      },
+      "com_request_events": {
+        "filas": 3,
+        "bytes": 1528
+      },
+      "com_notifications": {
+        "filas": 2,
+        "bytes": 344
+      },
+      "com_email_jobs": {
+        "filas": 2,
+        "bytes": 432
+      },
+      "com_alarms": {
+        "filas": 1,
+        "bytes": 513
+      },
+      "com_alarm_events": {
+        "filas": 3,
+        "bytes": 760
+      },
+      "notifications": {
+        "filas": 1,
+        "bytes": 232
+      },
+      "push_jobs": {
+        "filas": 1,
+        "bytes": 176
+      },
+      "com_decision_mail_outbox": {
+        "filas": 5,
+        "bytes": 728
+      },
+      "com_decision_mail_payloads": {
+        "filas": 2,
+        "bytes": 3608
+      },
+      "audit_log": {
+        "filas": 1,
+        "bytes": 1013
+      }
+    },
+    "total": {
+      "filas": 22,
+      "bytes": 11058
+    },
+    "ms_circuito_mediana": 6.6
+  },
+  "encendida": {
+    "por_solicitud": {
+      "com_requests": {
+        "filas": 1,
+        "bytes": 1792
+      },
+      "com_request_events": {
+        "filas": 5,
+        "bytes": 1840
+      },
+      "com_notifications": {
+        "filas": 3,
+        "bytes": 544
+      },
+      "com_email_jobs": {
+        "filas": 3,
+        "bytes": 672
+      },
+      "com_alarms": {
+        "filas": 2,
+        "bytes": 934
+      },
+      "com_alarm_events": {
+        "filas": 6,
+        "bytes": 1384
+      },
+      "notifications": {
+        "filas": 2,
+        "bytes": 464
+      },
+      "push_jobs": {
+        "filas": 2,
+        "bytes": 352
+      },
+      "com_decision_mail_outbox": {
+        "filas": 8,
+        "bytes": 1216
+      },
+      "com_decision_mail_payloads": {
+        "filas": 3,
+        "bytes": 5016
+      },
+      "audit_log": {
+        "filas": 2,
+        "bytes": 1232
+      }
+    },
+    "total": {
+      "filas": 37,
+      "bytes": 15446
+    },
+    "ms_circuito_mediana": 12.2
+  },
+  "adicional_por_solicitud": {
+    "filas": 15,
+    "bytes": 4388
+  },
+  "correos_por_solicitud": {
+    "apagada": 5,
+    "encendida": 8
+  },
+  "avisos_push_por_solicitud": {
+    "apagada": 1,
+    "encendida": 2
+  },
+  "tarea_por_minuto_ms_sin_pendientes": 0.101
+}

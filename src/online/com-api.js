@@ -69,7 +69,14 @@ export const SupabaseCom = {
   comEcheqLink(clientId, otherCode, link, note) { return this._rpc('com_echeq_link', { p_client: clientId, p_other_code: otherCode, p_link: !!link, p_note: note || null }); },
   comEcheqIssuerSet(clientId, cuit, approve, note) { return this._rpc('com_echeq_issuer_set', { p_client: clientId, p_cuit: cuit, p_approve: !!approve, p_note: note || null }); },
   comApprovers() { return this._rpc('com_approvers', {}); },
-  comDispatchStats(from, to) { return this._rpc('com_dispatch_stats', { p_from: from, p_to: to }); }
+  comDispatchStats(from, to) { return this._rpc('com_dispatch_stats', { p_from: from, p_to: to }); },
+  // REVISIÓN COMERCIAL previa a Administración (15/12) · todo se valida en el servidor
+  comReviewConfig() { return this._rpc('com_review_config', {}); },
+  comReviewSetConfig(p) { return this._rpc('com_review_set_config', { p }); },
+  comReviewDecide(id, version, decision, reason) { return this._rpc('com_review_decide', { p_id: id, p_version: version, p_decision: decision, p_reason: reason || null }); },
+  comReviewResubmit(id, version, terms, notes, comment) { return this._rpc('com_review_resubmit', { p_id: id, p_version: version, p_terms: terms, p_notes: notes || null, p_comment: comment || null }); },
+  comReviewTakeover(id, version, reason) { return this._rpc('com_review_takeover', { p_id: id, p_version: version, p_reason: reason }); },
+  comInbox(filter, limit = 30, offset = 0) { return this._rpc('com_inbox', { p_filter: filter, p_limit: limit, p_offset: offset }); }
 };
 
 // ============================== DEMO (mismas reglas que el servidor) ==============================
@@ -107,7 +114,7 @@ export const DemoCom = {
     if (!c.ready) {
       Object.assign(c, { ready: true, seq: 0, settings: { kpi_mode: 'DESHABILITADO', kpi_months: 3, floor_pct: 125, ceiling_pct: 150, fin_max_days: 30, cheq_max_days: 30, coverage_gap_days: 4, kpi_partial_rule: 'NO_CALCULAR', kpi_source_verified: false, email_enabled: false, cuota_rule: 'POR_CONFIRMAR', source_backup_enabled: false, source_max_mb: 15 },
         routing: { 'SUCURSAL:MONTECASEROS': 'u-wilfredo', 'SUCURSAL:SAN_JUAN': 'u-wilfredo', CARTERA: 'u-franco' },
-        assignments: { 'u-com-mc': { channel: 'SUCURSAL', branch: 'MONTECASEROS' }, 'u-com-sj': { channel: 'SUCURSAL', branch: 'SAN_JUAN' }, 'u-com-hernan': { channel: 'CARTERA', cartera_label: 'Hernán' } },
+        assignments: { 'u-com-mc': { channel: 'SUCURSAL', branch: 'MONTECASEROS' }, 'u-com-sj': { channel: 'SUCURSAL', branch: 'SAN_JUAN' }, 'u-com-hernan': { channel: 'CARTERA', cartera_label: 'Hernán' }, 'u-com-maxi': { channel: 'SUCURSAL', branch: 'MONTECASEROS' }, 'u-com-encargado': { channel: 'SUCURSAL', branch: 'MONTECASEROS' } },
         compTypes: { FAC: 'VENTA', NDP: 'VENTA', NOC: 'NOTA_CREDITO', NCR: 'NOTA_CREDITO', REC: 'PAGO', RBO: 'PAGO', ANU: 'ANULACION' },
         clients: [], imports: [], requests: [], events: [], notifs: [], emails: [], ingests: [], docs: {}, cc: [], issues: [] });
       DEMO_CLIENTS.forEach(([erp, rs, nf, t, n, loc]) => c.clients.push(this._comClientRow(erp, rs, nf, t, n, loc)));
@@ -141,10 +148,11 @@ export const DemoCom = {
     this._comIngestRows('CC', { hash: 'demo-cc-1', file_name: 'Saldo cuenta corriente ' + today + '.xlsx', loaded_at: today + 'T09:00:00Z', batch: 1, batches: 1 },
       [{ c: 'TECNOLOGIA DEL NORTE S.A.', cuit: '30500010912', saldo: 1250000 }, { c: 'COMERCIAL CUYO S.R.L.', cuit: '30717780406', saldo: 300000 }], today + 'T12:00:00Z');
   },
-  async _comMe() { const me = await this.me(); if (!me || me.status !== 'ACTIVO') throw E('FORBIDDEN'); return me; },
+  async _comMe() { const me = await this.me(); if (!me || me.status !== 'ACTIVO') throw E('FORBIDDEN'); this._sessUser = me.id; return me; },
   _comAdmin(me) { return !!me && me.role === 'ADMIN' && me.status === 'ACTIVO' && !(me.disabled_modules || []).includes('COMERCIAL'); },   // N-V4-01 (= servidor)
   _alarmRole(a, me) {   // N-V4-01 (= _com_alarm_role): papel con el permiso ACTUAL; una asignación histórica no da acceso
     if (!me) return null;
+    if (a.review_stage) return me.id === a.initial_user && this._revCan(me) ? 'REVISOR_COMERCIAL' : a.raised_by === me.id && (this.db.com.requests || []).some(q => q.id === a.request_id && q.requested_by === me.id) ? 'SOLICITANTE' : null;   // 15/12
     if (me.id === a.initial_user && hasPerm(me, 'com.approve')) return 'DESTINATARIO_INICIAL';
     if ((a.escalated_to || []).includes(me.id) && hasPerm(me, 'com.approve')) return 'ESCALAMIENTO';
     if (this._comAdmin(me)) return 'ADMINISTRADOR_GENERAL';
@@ -158,18 +166,20 @@ export const DemoCom = {
   _alarmDelivery(a) { const ev = (this.db.com.alarmEvents || []).find(e => e.alarm_id === a.id && e.recipient_id === a.initial_user && e.kind === 'NOTIFICADO'), cr = (this.db.com.alarmEvents || []).find(e => e.alarm_id === a.id && e.kind === 'CREADA');
     const n = ev && (this.db.com.alarmNotifs || []).find(x => x.id === ev.notification_id);
     return { destinatario: this._comName(a.initial_user), campana: ev ? 'REGISTRADA' : 'SIN_REGISTRO', push: n ? (n.push || 'QUEUED') : null, push_error: null, dispositivos: null, origen: (cr && cr.destinatario_inicial) || 'CONFIGURADO' }; },
-  _comName(id) { const u = (this.db.users || []).find(x => x.id === id); return u ? u.full_name + (u.role === 'ADMIN' ? ' — Administrador General' : u.role === 'COMERCIAL' ? ' — Comercial' : '') : null; },
+  _comName(id) { const u = (this.db.users || []).find(x => x.id === id); return u ? u.full_name + (u.role === 'ADMIN' ? ' — Administrador General' : u.role === 'COMERCIAL' ? ' — Comercial' : u.role === 'ENCARGADO_COMERCIAL' ? ' — Encargado comercial' : '') : null; },
   async comConfig() {
     const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me), a = c.assignments[me.id];
     // B-W04 (= servidor): con el módulo COMERCIAL restringido (o sin permisos del módulo) no se entrega la configuración
-    if (!(adm || ['com.request', 'com.approve', 'com.track', 'com.sources.upload'].some(x => hasPerm(me, x)))) throw E('FORBIDDEN');
+    if (!(adm || this._comViewer(me) || ['com.request', 'com.approve', 'com.track', 'com.sources.upload'].some(x => hasPerm(me, x)))) throw E('FORBIDDEN');
     const key = a ? (a.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL:' + a.branch) : null;
+    const rv = this._revCfg();
     return { settings: { ...c.settings }, my_assignment: a ? { ...a, approver: this._comName(c.routing[key]) } : null, is_admin: adm, can_request: hasPerm(me, 'com.request'),
+      can_view_all: this._comViewer(me), can_review: this._revCan(me) && rv.enabled, review: { enabled: rv.enabled, reviewer: this._comName(rv.user), absent_now: this._revAbsent() },
       can_approve: hasPerm(me, 'com.approve') || adm, can_track: hasPerm(me, 'com.track') || adm, can_upload: hasPerm(me, 'com.sources.upload'),
       routing: adm ? Object.entries(c.routing).map(([k, v]) => ({ channel_key: k, approver_user_id: v, approver: this._comName(v) })).sort((x, y) => x.channel_key.localeCompare(y.channel_key)) : null,
-      assignments: adm ? (this.db.users || []).filter(u => u.role === 'COMERCIAL').map(u => ({ user_id: u.id, name: u.full_name, ...(c.assignments[u.id] || {}) })) : null };
+      assignments: adm ? (this.db.users || []).filter(u => ['COMERCIAL', 'ENCARGADO_COMERCIAL'].includes(u.role)).map(u => ({ user_id: u.id, name: u.full_name, ...(c.assignments[u.id] || {}) })) : null };
   },
-  async comApprovers() { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); return (this.db.users || []).filter(u => u.status === 'ACTIVO' && hasPerm(u, 'com.approve')).map(u => ({ id: u.id, name: this._comName(u.id) })); },
+  async comApprovers() { const me = await this._comMe(); if (!this._comViewer(me)) throw E('FORBIDDEN'); return (this.db.users || []).filter(u => u.status === 'ACTIVO' && hasPerm(u, 'com.approve')).map(u => ({ id: u.id, name: this._comName(u.id) })); },
   async comSearchClients(q, limit = 12) {
     const me = await this._comMe(); if (!(hasPerm(me, 'com.request') || hasPerm(me, 'com.approve') || hasPerm(me, 'com.track') || this._comAdmin(me))) throw E('FORBIDDEN');
     const c = this._com(), n = norm(q), d = digits(q); if (n.length < 2 && d.length < 3) return [];
@@ -349,7 +359,14 @@ export const DemoCom = {
     const q = { id: 'aut-' + (++c.seq), number: 'AUT-' + String(c.seq).padStart(6, '0'), kind, client_id: cl.id, client: { id: cl.id, erp_id: cl.erp_id, razon_social: cl.razon_social, nombre: cl.nombre, doc_type: cl.doc_type, doc_number: cl.doc_number, cuit: cl.cuit },
       channel: a.channel, branch: a.branch || null, cartera_label: a.cartera_label || null, requested_by: me.id, assigned_approver_id: ap, order_ref: String(orderRef || '').trim().slice(0, 60) || null, notes: String(notes || '').trim().slice(0, 600) || null,
       original_terms: t, current_terms: t, final_terms: null, kpi: kind === 'FINANCIACION' ? this._comKpi(cl.id) : { status: 'NO_APLICA' }, status: 'PENDIENTE', decided_by: null, decided_at: null, decided_as: null, version: 1, op_id: opId || null, created_at: now, updated_at: now };
-    c.requests.push(q); this._comEvent(q, 'ENVIADA', null, null, t, me); const n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
+    this._revOnCreate(q);   // 15/12: revisión comercial (o su excepción registrada)
+    c.requests.push(q); this._comEvent(q, 'ENVIADA', null, null, t, me);
+    if (q.status === 'REVISION') { const rn = this._comEvent(q, 'REVISION_PENDIENTE', 'Revisión comercial: ' + this._revName(), null, null, me);
+      this._comNotify(q, rn, q.review_by, 'NUEVA', 'Autorización ' + q.number + ' · revisión comercial pendiente', (kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + cl.razon_social);
+      try { this._revAlarmStart(q, me); } catch (e) { } c.revMail = c.revMail || []; c.revMail.push({ request: q.number, kind: 'ENVIADA', to: [this._comName(q.review_by), this._comName(me.id)], cc: 'ninguna' });
+      this._save(); return { id: q.id, number: q.number, status: q.status, approver: this._comName(q.review_by), stage: 'REVISION_COMERCIAL', repeated: false }; }
+    if (q.review_state) this._comEvent(q, 'REVISION_NO_APLICA', q.review_state === 'NO_APLICA_PROPIA' ? 'Solicitud propia del revisor comercial: pasa directo a Administración' : q.review_state === 'NO_APLICA_AUSENCIA' ? 'Revisión comercial omitida por ausencia de ' + this._revName() : 'Revisión comercial omitida: el revisor no está habilitado', null, null, me);
+    const n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
     this._comNotify(q, n, ap, 'NUEVA', 'Autorización ' + q.number + ' pendiente', (kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + cl.razon_social);
     try { this._alarmForRequest(q, me); } catch (e) { (this.db.auditLog = this.db.auditLog || []).push({ actor_id: me.id, action: 'COM_ALARMA_NUEVA_ERROR', after: { solicitud: q.number, error: String(e && e.message || e) }, at: new Date().toISOString() }); }   // nunca bloquea la solicitud
     this._save(); return { id: q.id, number: q.number, status: q.status, approver: this._comName(ap), repeated: false };
@@ -384,11 +401,12 @@ export const DemoCom = {
     return { id: q.id, number: q.number, kind: q.kind, status: q.status, client: q.client, order_ref: q.order_ref, channel: q.channel, branch: q.branch, cartera_label: q.cartera_label, requested_by: this._comName(q.requested_by),
       assigned_approver: this._comName(q.assigned_approver_id), assigned_approver_id: q.assigned_approver_id, decided_by: this._comName(q.decided_by), decided_as: q.decided_as, decided_at: q.decided_at, created_at: q.created_at, updated_at: q.updated_at,
       version: q.version, current_terms: q.current_terms, final_terms: q.final_terms, original_terms: full ? q.original_terms : null, notes: full ? q.notes : null, kpi: full ? (this.db.com.settings.kpi_mode === 'PROVISORIO' ? q.kpi : { status: 'DESHABILITADO', provisional: true, detail: 'KPI DESHABILITADO — pendiente de verificar los informes de Cianbox. La autorización es manual.' }) : null,
+      review: q.review_state ? { state: q.review_state, by: this._comName(q.review_by), round: q.review_round || 0, since: q.review_since || null, reviewed_at: q.reviewed_at || null, reviewed_by: this._comName(q.reviewed_by), admin_since: q.admin_since || null, mine: (this._sessUser && this._sessUser === q.requested_by) || false } : null,
       timeline: ev.map(e => ({ seq: e.seq, kind: e.kind, by: e.actor_label, at: e.at, reason: full ? e.reason : null, assigned: this._comName(e.assigned), terms_after: full ? e.terms_after : null })) };
   },
   async comList(scope, status = null, limit = 30, offset = 0) {
     const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me);
-    if (scope === 'MIS' && !hasPerm(me, 'com.request')) throw E('FORBIDDEN'); if (scope === 'BANDEJA' && !(hasPerm(me, 'com.approve') || adm)) throw E('FORBIDDEN'); if (scope === 'TODAS' && !adm) throw E('FORBIDDEN');
+    if (scope === 'MIS' && !hasPerm(me, 'com.request')) throw E('FORBIDDEN'); if (scope === 'BANDEJA' && !(hasPerm(me, 'com.approve') || adm)) throw E('FORBIDDEN'); if (scope === 'TODAS' && !(adm || this._comViewer(me))) throw E('FORBIDDEN');
     return c.requests.filter(q => (scope === 'MIS' ? q.requested_by === me.id : scope === 'BANDEJA' ? (q.assigned_approver_id === me.id || adm) : true) && (!status || q.status === status))
       .sort((a, b) => (a.status !== 'PENDIENTE') - (b.status !== 'PENDIENTE') || b.updated_at.localeCompare(a.updated_at)).slice(offset, offset + Math.min(limit, 100)).map(q => this._comView(q, true));
   },
@@ -409,10 +427,10 @@ export const DemoCom = {
     const scope = ((snap.com || {}).requests || []).filter(q => q.status !== 'CANCELADA' && (todas || (aprob && q.assigned_approver_id === me.id) || (propias && q.requested_by === me.id)));
     // 2) UNA política: la MÁS RECIENTE por número de pedido (fecha y, a igual fecha, número correlativo), para ambas coincidencias
     const best = {}; scope.forEach(q => { const b = best[key(q)]; if (!b || q.created_at > b.created_at || (q.created_at === b.created_at && q.number > b.number)) best[key(q)] = q; });
-    return Object.values(best).filter(q => O.has(ref(q)) || (['PENDIENTE', 'DEVUELTA'].includes(q.status) && C.has(digits(q.client.cuit))))
+    return Object.values(best).filter(q => O.has(ref(q)) || (['PENDIENTE', 'DEVUELTA', 'REVISION', 'DEVUELTA_REVISION'].includes(q.status) && C.has(digits(q.client.cuit))))
       .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.number.localeCompare(a.number))
       .map(q => ({ number: q.number, kind: q.kind, status: q.status, order_ref: q.order_ref, match: O.has(ref(q)) ? 'PEDIDO' : 'CLIENTE', client: q.client.razon_social, cuit: q.client.cuit,
-        created_at: q.created_at, decided_at: q.decided_at, alert: ['PENDIENTE', 'DEVUELTA', 'RECHAZADA'].includes(q.status) ? 'CONSULTAR APROBACIÓN' : null,
+        created_at: q.created_at, decided_at: q.decided_at, alert: ['PENDIENTE', 'DEVUELTA', 'RECHAZADA', 'REVISION', 'DEVUELTA_REVISION'].includes(q.status) ? 'CONSULTAR APROBACIÓN' : null,
         final_terms: ['APROBADA', 'APROBADA_MOD'].includes(q.status) ? q.final_terms : null }));
   },
   // ===== ALARMA URGENTE (demo) · mismas reglas que el servidor; el escalamiento usa el reloj, como el servidor (aquí: al consultar) =====
@@ -445,7 +463,7 @@ export const DemoCom = {
       a.chain_turn = tu.k; a.version++; this._alarmEvent(a, 'TURNO', null, { recipient_id: tu.user, turno: tu.k + 1 });
       this._alarmNotify(a, tu.user, 'COM_ALARMA', tu.k >= a.chain.length ? 'NUEVA SOLICITUD COMERCIAL · SIN ATENDER' : 'NUEVA SOLICITUD COMERCIAL', q ? this._alarmText(q) : 'Autorización ' + a.order_ref, null); n++; });
     return n; },
-  _alarmEscalateDue() { const c = this.db.com, now = Date.now(); let n = this._alarmRotateDue();
+  _alarmEscalateDue() { const c = this.db.com, now = Date.now(); let n = this._revDue(null) + this._alarmRotateDue();
     (c.alarms || []).filter(a => a.status === 'PENDIENTE_ATENCION' && !a.escalated_at && Date.parse(a.escalate_at) <= now).forEach(a => {
       a.escalated_at = new Date().toISOString(); a.escalated_to = this._alarmEscalation().filter(x => x !== a.initial_user); a.version++;
       if (!a.escalated_to.length) {   // sin ampliación: error registrado, aviso a Wilfredo y a quien la pidió; la alarma SIGUE pendiente
@@ -458,7 +476,8 @@ export const DemoCom = {
     branch: a.branch, reason: a.reason, raised_by: lab(a.raised_by), raised_at: a.raised_at, initial_user: lab(a.initial_user), escalate_at: a.escalate_at, escalated_at: a.escalated_at,
     escalated_to: (a.escalated_to || []).map(lab), status: a.status, attended_by: lab(a.attended_by), attended_at: a.attended_at, seconds_to_attend: a.seconds_to_attend, version: a.version,
     request: a.request_id ? (() => { const q = this.db.com.requests.find(x => x.id === a.request_id); return q ? { id: q.id, number: q.number, status: q.status } : null; })() : null,
-    ring: a.status === 'PENDIENTE_ATENCION' && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && hasPerm(me, 'com.approve') && (!a.chain || this._alarmTurn(a, Date.now()).user === me.id),
+    revision_comercial: !!a.review_stage,
+    ring: a.status === 'PENDIENTE_ATENCION' && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && (hasPerm(me, 'com.approve') || (a.review_stage && this._revCan(me))) && (!a.chain || this._alarmTurn(a, Date.now()).user === me.id),
     circuito: a.chain ? (() => { const tu = this._alarmTurn(a, Date.now()); return { turno: lab(tu.user), siguiente: lab(tu.next), segundos: a.chain_step, cambia_a_las: tu.cambia, nueva_solicitud: true }; })() : null,
     can_attend: a.status === 'PENDIENTE_ATENCION' && !!this._alarmRole(a, me) && this._alarmRole(a, me) !== 'SOLICITANTE' }; },
   // ALARMA URGENTE DESDE LA SOLICITUD (= servidor 001300): sesión/rol → idempotencia → solicitud → PENDIENTE → motivo → UNA activa por solicitud → alta
@@ -520,7 +539,7 @@ export const DemoCom = {
     const me = await this._comMe(), c = this._com(), a = (c.alarms || []).find(x => x.id === alarmId);
     if (!a || !this._alarmRole(a, me)) throw E('FORBIDDEN');
     const q = c.requests.find(x => x.id === a.request_id); if (!q) throw E('NOT_LINKED', 'la alarma no está vinculada a una autorización');
-    return { alarm: this._alarmView(a, me), request: this._comView(q, this._comAdmin(me) || q.requested_by === me.id || q.assigned_approver_id === me.id) };
+    return { alarm: this._alarmView(a, me), request: this._comView(q, this._comAdmin(me) || this._comViewer(me) || q.requested_by === me.id || q.assigned_approver_id === me.id || (this._revCan(me) && [q.review_by, q.reviewed_by].includes(me.id))) };
   },
   async comAlarmRaise(order, sheet, client, cuit, reason, opId) {
     this._net && this._net(); const me = await this._comMe(), c = this._com();
@@ -583,13 +602,13 @@ export const DemoCom = {
       .sort((x, y) => y.raised_at.localeCompare(x.raised_at)).map(a => this._alarmView(a, me));
   },
   async comAlarmHistory(from, to) {
-    const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN');
+    const me = await this._comMe(), c = this._com(); if (!this._comViewer(me)) throw E('FORBIDDEN');
     return (c.alarms || []).filter(a => arDay(a.raised_at) >= from && arDay(a.raised_at) <= to).map(a => ({ ...this._alarmView(a, me),
       resolucion_comercial: a.request_id ? (() => { const q = c.requests.find(x => x.id === a.request_id); return q ? { estado: q.status, resolvio: this._comName(q.decided_by), cuando: q.decided_at } : null; })() : null,
       eventos: (c.alarmEvents || []).filter(e => e.alarm_id === a.id).map(e => ({ kind: e.kind, at: e.at, actor: this._comName(e.actor_id), destinatario: this._comName(e.recipient_id), push: e.notification_id ? 'DEMO (sin envío real)' : null, detalle: e })) }));
   },
   async comAlarmSettings() {
-    const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); const cfg = c.alarmCfg || { initial_user: null, escalation_users: [] }, pr = [];
+    const me = await this._comMe(), c = this._com(); if (!this._comViewer(me)) throw E('FORBIDDEN'); const cfg = c.alarmCfg || { initial_user: null, escalation_users: [] }, pr = [];
     if (!cfg.initial_user) pr.push('Falta el destinatario inicial (la alarma no se puede pedir).'); else if (!this._alarmInitial()) pr.push('El destinatario inicial guardado NO está activo o no tiene permiso de aprobación.');
     if (!cfg.escalation_users.length) pr.push('Faltan destinatarios de escalamiento (la alarma no se puede pedir).');
     else if (this._alarmEscalation().length < cfg.escalation_users.length) pr.push('Algún destinatario de escalamiento guardado NO está activo: no se reemplaza automáticamente.');
@@ -614,11 +633,11 @@ export const DemoCom = {
   async comHistory(scope, filters, cursor, limit) {
     const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me), f = filters || {}, lim = Math.max(1, Math.min(Number(limit) || 25, 100));
     if (!['MIS', 'BANDEJA', 'TODAS'].includes(scope)) throw E('BAD_SCOPE');
-    if ((scope === 'MIS' && !hasPerm(me, 'com.request')) || (scope === 'BANDEJA' && !(hasPerm(me, 'com.approve') || adm)) || (scope === 'TODAS' && !adm)) throw E('FORBIDDEN');
+    if ((scope === 'MIS' && !hasPerm(me, 'com.request')) || (scope === 'BANDEJA' && !(hasPerm(me, 'com.approve') || adm)) || (scope === 'TODAS' && !(adm || this._comViewer(me)))) throw E('FORBIDDEN');
     if (cursor && (typeof cursor.c !== 'string' || typeof cursor.i !== 'string')) throw E('BAD_CURSOR');
     const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(), qq = norm(f.q), qd = digits(f.q), st = Array.isArray(f.status) && f.status.length ? f.status : null;
     const key = q => [q.created_at, q.id], lt = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
-    const L = c.requests.filter(q => ((scope === 'MIS' && q.requested_by === me.id) || (scope === 'BANDEJA' && (q.assigned_approver_id === me.id || adm)) || (scope === 'TODAS' && adm))
+    const L = c.requests.filter(q => ((scope === 'MIS' && q.requested_by === me.id) || (scope === 'BANDEJA' && (q.assigned_approver_id === me.id || adm)) || (scope === 'TODAS' && (adm || this._comViewer(me))))
       && (!cursor || lt(key(q), [cursor.c, cursor.i]))
       && (!f.q || norm(q.client.razon_social).includes(qq) || norm(q.client.nombre).includes(qq) || (qd.length >= 3 && digits(q.client.cuit).includes(qd)))
       && (!f.order_ref || String(q.order_ref || '').toUpperCase().includes(String(f.order_ref).trim().toUpperCase()))
@@ -634,7 +653,7 @@ export const DemoCom = {
   async comRequestDetail(id) {
     const me = await this._comMe(), c = this._com(), q = c.requests.find(x => x.id === id);
     // «no existe» y «no es tuya» responden IGUAL (no revela existencia)
-    if (!q || !((q.requested_by === me.id && hasPerm(me, 'com.request')) || (q.assigned_approver_id === me.id && hasPerm(me, 'com.approve')) || this._comAdmin(me))) throw E('FORBIDDEN');
+    if (!q || !((q.requested_by === me.id && hasPerm(me, 'com.request')) || (q.assigned_approver_id === me.id && hasPerm(me, 'com.approve')) || this._comAdmin(me) || this._comViewer(me) || (this._revCan(me) && [q.review_by, q.reviewed_by].includes(me.id)))) throw E('FORBIDDEN');
     return this._comView(q, true);
   },
   async comMyAlarmsPage(limit) {
@@ -676,7 +695,7 @@ export const DemoCom = {
   async comSetCompType(prefix, cls) { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); const c = this._com(), p = String(prefix).toUpperCase(); c.compTypes[p] = cls;
     Object.values(c.docs).filter(d => d.prefix === p).forEach(d => { d.class = cls; if (d.status === 'SIN_CLASIFICAR') d.status = d.amount == null ? 'SIN_IMPORTE' : !d.date ? 'SIN_FECHA' : 'OK'; });
     c.issues.filter(i => i.kind === 'TIPO_SIN_CLASIFICAR' && i.detail.prefijo === p).forEach(i => { i.status = 'RESUELTA'; }); this._save(); return { prefix: p, class: cls }; },
-  async comSourcesStatus() { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); const c = this._com(), ok = k => c.ingests.filter(i => i.kind === k && i.status === 'OK').sort((a, z) => a.at.localeCompare(z.at)).pop();
+  async comSourcesStatus() { const me = await this._comMe(); if (!this._comViewer(me)) throw E('FORBIDDEN'); const c = this._com(), ok = k => c.ingests.filter(i => i.kind === k && i.status === 'OK').sort((a, z) => a.at.localeCompare(z.at)).pop();
     const sc = ok('SC'), cc = ok('CC'), inc = {}; c.issues.filter(i => i.status === 'ABIERTA').forEach(i => { inc[i.kind] = (inc[i.kind] || 0) + 1; });
     const m1 = addMonths(monthStart(ymd(new Date())), -1);
     return { ultima_sc: sc && { at: sc.at, archivo: sc.file_name, stats: sc.stats }, ultima_cc: cc && { at: cc.at, archivo: cc.file_name }, errores: c.ingests.filter(i => i.status === 'ERROR').slice(-10).reverse().map(i => ({ at: i.at, kind: i.kind, archivo: i.file_name, error: i.error })),
@@ -684,7 +703,7 @@ export const DemoCom = {
       clientes_sin_historial: c.clients.filter(x => x.status === 'ACTIVO' && (!x.cuit || !Object.values(c.docs).some(d => d.cuit === x.cuit))).length, source_verified: c.settings.kpi_source_verified };
   },
   async comReport(from, to) {
-    const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); const c = this._com(), R = c.requests.filter(q => arDay(q.created_at) >= from && arDay(q.created_at) <= to);
+    const me = await this._comMe(); if (!this._comViewer(me)) throw E('FORBIDDEN'); const c = this._com(), R = c.requests.filter(q => arDay(q.created_at) >= from && arDay(q.created_at) <= to);
     const grp = (f, map) => Object.values(R.reduce((a, q) => { const k = f(q); (a[k] = a[k] || { key: k, items: [] }).items.push(q); return a; }, {})).map(map);
     const amt = (L, k) => r2(L.reduce((t, q) => t + Number((q[k] || {}).amount || 0), 0));
     return { por_tipo_estado: grp(q => q.kind + '|' + q.status, g => ({ tipo: g.items[0].kind, estado: g.items[0].status, cantidad: g.items.length, solicitado: amt(g.items, 'original_terms'), autorizado: amt(g.items, 'final_terms') })),
@@ -699,7 +718,7 @@ export const DemoCom = {
   },
   // despachos por transportista y zona: SOLO con las hojas reales existentes (sin inventar destinos ni métricas)
   async comDispatchStats(from, to) {
-    const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); this._refresh();
+    const me = await this._comMe(); if (!this._comViewer(me)) throw E('FORBIDDEN'); this._refresh();
     const R = (this.db.routes2 || []).filter(r => r.published_at && arDay(r.published_at) >= from && arDay(r.published_at) <= to), by = {};
     R.forEach(r => (r.stops || []).filter(s => (s.stop_type || 'PEDIDO') === 'PEDIDO').forEach(s => { const k = (r.carrier_name || r.carrier_id) + '|' + (s.zone || 'SIN ZONA'); by[k] = by[k] || { transportista: r.carrier_name || r.carrier_id, zona: s.zone || 'SIN ZONA', hojas: new Set(), paradas: 0, entregadas: 0 }; by[k].hojas.add(r.id); by[k].paradas++; if (s.outcome === 'ENTREGADO') by[k].entregadas++; }));
     return Object.values(by).map(x => ({ ...x, hojas: x.hojas.size })).sort((a, b) => b.paradas - a.paradas);
@@ -767,18 +786,18 @@ export const DemoCom = {
     pa.susp[clientId] = { suspended: !!suspend, reason: why || null, at: new Date().toISOString(), by: me.id };
     pa.log.unshift({ fecha: new Date().toISOString(), accion: suspend ? 'ECHEQ_SUSPENDIDA' : 'ECHEQ_RESTABLECIDA', usuario: this._comName(me.id), cliente: cl.razon_social, detalle: { suspendida: !!suspend, motivo: why || null } });
     this._save(); return { ok: true, repeated: false }; },
-  async comEcheqClient(clientId) { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); const c = this._com(), pa = this._pa(c), cl = c.clients.find(x => x.id === clientId); if (!cl) throw E('CLIENT_NOT_FOUND');
+  async comEcheqClient(clientId) { const me = await this._comMe(); if (!this._comViewer(me)) throw E('FORBIDDEN'); const c = this._com(), pa = this._pa(c), cl = c.clients.find(x => x.id === clientId); if (!cl) throw E('CLIENT_NOT_FOUND');
     return { ...this._paItem(cl, true, c), cianbox: pa.receipts.filter(r => r.client_id === clientId).sort((a, b) => a.receipt_date < b.receipt_date ? 1 : -1).slice(0, 20).map(r => ({ fecha: r.receipt_date, recibo: r.receipt_no, cheque: r.cheque_no, banco: r.bank, importe: r.amount, importado: r.at })),
       autorizaciones: (c.requests || []).filter(r => r.client_id === clientId && r.kind === 'ECHEQ' && ['APROBADA', 'APROBADA_MOD'].includes(r.status) && r.decided_at).slice(-10).reverse().map(r => ({ numero: r.number, estado: r.status, fecha: r.decided_at, autorizo: this._comName(r.decided_by), importe: (r.final_terms || r.current_terms || {}).amount })),
       usos: pa.uses.filter(u => u.client_id === clientId).slice(-10).reverse().map(u => ({ fecha: u.used_at, usuario: this._comName(u.used_by), pedido: u.order_ref, importe: u.terms.amount, vigente_hasta: u.valid_until })),
       suspensiones: pa.log.filter(l => l.cliente === cl.razon_social && /SUSPENDIDA|RESTABLECIDA/.test(l.accion)).slice(0, 10).map(l => ({ fecha: l.fecha, accion: l.accion, usuario: l.usuario, motivo: l.detalle.motivo })) }; },
-  async comEcheqPending() { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); const g = {};
+  async comEcheqPending() { const me = await this._comMe(); if (!this._comViewer(me)) throw E('FORBIDDEN'); const g = {};
     this._pa(this._com()).receipts.filter(r => !r.client_id).forEach(r => { const k = norm(r.client_name); g[k] = g[k] || { cliente: r.client_name, filas: 0, ultima: r.receipt_date }; g[k].filas++; if (r.receipt_date > g[k].ultima) g[k].ultima = r.receipt_date; });
     return Object.values(g).sort((a, b) => a.ultima < b.ultima ? 1 : -1); },
   async comEcheqAssign(name, clientId) { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); const c = this._com(), pa = this._pa(c), nn = norm(name), cl = c.clients.find(x => x.id === clientId && x.status !== 'BAJA');
     if (!nn) throw E('BAD_NAME'); if (!cl) throw E('CLIENT_NOT_FOUND'); pa.aliases[nn] = clientId; let n = 0; pa.receipts.forEach(r => { if (!r.client_id && norm(r.client_name) === nn) { r.client_id = clientId; n++; } });
     pa.log.unshift({ fecha: new Date().toISOString(), accion: 'ECHEQ_CLIENTE_ASIGNADO', usuario: this._comName(me.id), cliente: cl.razon_social, detalle: { nombre_cianbox: name, filas: n } }); this._save(); return { ok: true, filas: n }; },
-  async comEcheqHistory(offset = 0, limit = 25) { const me = await this._comMe(); if (!this._comAdmin(me)) throw E('FORBIDDEN'); return this._pa(this._com()).log.slice(offset, offset + Math.min(limit, 50)); },
+  async comEcheqHistory(offset = 0, limit = 25) { const me = await this._comMe(); if (!this._comViewer(me)) throw E('FORBIDDEN'); return this._pa(this._com()).log.slice(offset, offset + Math.min(limit, 50)); },
   async comEcheqUse(clientId, orderRef, terms, opId) { const me = await this._comMe(); if (!hasPerm(me, 'com.request')) throw E('FORBIDDEN', 'solo Comercial registra el uso de una pre-aprobación'); const c = this._com(), pa = this._pa(c);
     if (opId) { const u = pa.uses.find(x => x.op_id === opId); if (u) { if (u.used_by !== me.id || u.client_id !== clientId) throw E('OP_ID_REUSED'); return { id: u.id, valid_until: u.valid_until, repeated: true }; } }
     const cl = c.clients.find(x => x.id === clientId); if (!cl) throw E('CLIENT_NOT_FOUND', 'CLIENTE NO ENCONTRADO'); if (cl.status !== 'ACTIVO') throw E('CLIENT_IN_REVIEW', 'el cliente está pendiente de revisión');
@@ -815,4 +834,78 @@ export const DemoCom = {
     else if (ex) { pa.links = pa.links.filter(l => l !== ex); n = 1; }
     if (n) pa.log.unshift({ fecha: new Date().toISOString(), accion: link ? 'ECHEQ_CUENTAS_VINCULADAS' : 'ECHEQ_CUENTAS_DESVINCULADAS', usuario: this._comName(me.id), cliente: cl.razon_social, detalle: { otra_cuenta: o.razon_social, codigo: o.erp_id, motivo: String(note || '').trim() || null } });
     this._save(); return { ok: true, repeated: !n, otra_cuenta: o.razon_social }; },
+  // ===== REVISIÓN COMERCIAL previa a Administración + rol Encargado comercial (= servidor 20261215000600) =====
+  _comViewer(me) { return !!me && me.status === 'ACTIVO' && (this._comAdmin(me) || hasPerm(me, 'com.view_all')); },
+  _revCfg() { const s = this.db.com.settings; return { enabled: !!s.review_enabled, user: s.review_user || null, absent: !!s.review_absent, from: s.review_absent_from || null, to: s.review_absent_to || null, reason: s.review_absent_reason || null }; },
+  _revIsReviewer(id) { const r = this._revCfg(), u = (this.db.users || []).find(x => x.id === id); return !!u && r.user === id && u.status === 'ACTIVO' && !(u.disabled_modules || []).includes('COMERCIAL'); },
+  _revCan(me) { return !!me && me.status === 'ACTIVO' && !(me.disabled_modules || []).includes('COMERCIAL') && (this._revIsReviewer(me.id) || hasPerm(me, 'com.review')); },
+  _revAbsent() { const r = this._revCfg(), t = Date.now(); return r.absent && (!r.from || t >= Date.parse(r.from)) && (!r.to || t < Date.parse(r.to)); },
+  _revName() { return (this._comName(this._revCfg().user) || 'el revisor comercial').split(' — ')[0]; },
+  _revAlarmStart(q, me) { const c = this.db.com; c.alarms = c.alarms || []; if (c.alarms.some(a => a.request_id === q.id && a.status === 'PENDIENTE_ATENCION')) return;
+    const now = new Date().toISOString(), a = { id: 'alr-' + (c.alarms.length + 1), number: 'ALR-' + String(c.alarms.length + 1).padStart(6, '0'), order_ref: q.number, sheet_key: 'AUTORIZACION', request_id: q.id,
+      branch: q.branch || q.cartera_label, client_name: q.client.razon_social, client_cuit: q.client.cuit, client_source: 'SOLICITUD_COMERCIAL', reason: 'Revisión comercial: revisá la solicitud y enviala a Administración, devolvela para modificar o rechazala.',
+      raised_by: q.requested_by, raised_at: now, initial_user: q.review_by, escalate_at: now, escalated_at: now, escalated_to: [], review_stage: true, status: 'PENDIENTE_ATENCION', attended_by: null, attended_at: null, op_id: 'REV:' + q.id + ':' + q.review_round, version: 1 };
+    c.alarms.push(a); this._alarmEvent(a, 'CREADA', me.id, { origen: 'REVISION_COMERCIAL', solicitud: q.number, automatica: true });
+    this._alarmNotify(a, q.review_by, 'COM_ALARMA', 'REVISIÓN COMERCIAL · NUEVA SOLICITUD', 'Autorización ' + q.number + ' · ' + (q.kind === 'ECHEQ' ? 'Aceptación de E-CHEQ' : 'Financiación propia') + ' · ' + q.client.razon_social + ' · tocá para ATENDER', me.id); },
+  _revOnCreate(q) { const r = this._revCfg(); if (!r.enabled) return;
+    if (r.user && q.requested_by === r.user) q.review_state = 'NO_APLICA_PROPIA'; else if (!this._revIsReviewer(r.user)) q.review_state = 'NO_APLICA_SIN_REVISOR';
+    else if (this._revAbsent()) q.review_state = 'NO_APLICA_AUSENCIA'; else Object.assign(q, { status: 'REVISION', review_state: 'PENDIENTE', review_by: r.user, review_round: 1, review_since: q.created_at }); },
+  _revRoute(q) { const c = this.db.com, key = q.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL:' + q.branch, t = c.routing[key]; return (this.db.users || []).some(u => u.id === t && u.status === 'ACTIVO') ? t : q.assigned_approver_id; },
+  _revToAdmin(q, kind, reason, state, me) { const c = this.db.com, now = new Date().toISOString(); q.assigned_approver_id = this._revRoute(q);
+    Object.assign(q, { status: 'PENDIENTE', review_state: state, admin_since: now, version: q.version + 1, updated_at: now }); if (state === 'APROBADA') Object.assign(q, { reviewed_at: now, reviewed_by: me.id });
+    this._alarmCloseOnResolution(q, me); this._comEvent(q, kind, String(reason || '').trim() || null, null, null, me); const n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
+    this._comNotify(q, n, q.assigned_approver_id, 'NUEVA', 'Autorización ' + q.number + ' pendiente', (q.kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + q.client.razon_social + (state === 'APROBADA' ? ' · revisada por ' + me.full_name : ''));
+    try { this._alarmForRequest(q, me); } catch (e) { } c.revMail = c.revMail || []; c.revMail.push({ request: q.number, kind, to: [this._comName(q.assigned_approver_id), state === 'APROBADA' || state === 'INTERVENIDA' ? this._comName(q.review_by) : null, this._comName(q.requested_by)].filter(Boolean), cc: 'copias autorizadas' }); },
+  _revDue(me) { const c = this.db.com, L = c.requests.filter(q => q.status === 'REVISION'); if (!L.length) return 0; const r = this._revCfg(); let why = null, st = null;
+    if (!r.enabled) { st = 'OMITIDA_DESACTIVADA'; why = 'Revisión comercial desactivada por Administración'; }
+    else if (this._revAbsent()) { st = 'OMITIDA_AUSENCIA'; why = 'Revisión comercial omitida por ausencia de ' + this._revName() + (r.reason ? ' · ' + r.reason : ''); }
+    else if (!this._revIsReviewer(r.user)) { st = 'OMITIDA_SIN_REVISOR'; why = 'Revisión comercial omitida: el revisor no está habilitado'; }
+    if (!st) return 0; const actor = me || (this.db.users || []).find(u => u.id === r.user) || { id: null, full_name: 'Sistema' }; L.forEach(q => this._revToAdmin(q, 'REVISION_OMITIDA', why, st, actor)); return L.length; },
+  async comReviewConfig() { const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me), r = this._revCfg(), ver = this._comViewer(me), rev = this._revCan(me) || ver;
+    return { enabled: r.enabled, is_reviewer: this._revCan(me) && r.enabled, is_responsible: this._revIsReviewer(me.id), can_edit: adm, reviewer: this._comName(r.user), reviewer_id: adm || rev ? r.user : null, absent_now: this._revAbsent(),
+      absence: adm || rev ? { manual: r.absent, from: r.from, to: r.to, reason: r.reason } : null, pending: adm || rev ? c.requests.filter(q => q.status === 'REVISION').length : null, returned: adm || rev ? c.requests.filter(q => q.status === 'DEVUELTA_REVISION').length : null,
+      candidates: adm ? (this.db.users || []).filter(u => u.status === 'ACTIVO' && hasPerm(u, 'com.request')).map(u => ({ id: u.id, name: this._comName(u.id), email: u.email })) : null }; },
+  async comReviewSetConfig(p) { const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo Administración'); const s = c.settings, prev = this._revCfg();
+    const en = p.enabled != null ? !!p.enabled : prev.enabled, nu = 'reviewer' in p ? (p.reviewer || null) : prev.user, ab = p.absent != null ? !!p.absent : prev.absent;
+    const fr = 'from' in p ? (p.from || null) : prev.from, to = 'to' in p ? (p.to || null) : prev.to, rs = 'reason' in p ? (String(p.reason || '').trim().slice(0, 200) || null) : prev.reason;
+    if (fr && to && Date.parse(to) <= Date.parse(fr)) throw E('BAD_DATES', 'la finalización tiene que ser posterior al inicio');
+    if (nu && !(this.db.users || []).some(u => u.id === nu && u.status === 'ACTIVO')) throw E('BAD_REVIEWER', 'el responsable tiene que ser un usuario activo');
+    if (en && !nu) throw E('BAD_REVIEWER', 'elegí el responsable de la revisión comercial');
+    Object.assign(s, { review_enabled: en, review_user: nu, review_absent: ab, review_absent_from: fr, review_absent_to: to, review_absent_reason: rs });
+    if (nu !== prev.user) { (this.db.users || []).forEach(u => { if (u.id === prev.user && u.permission_overrides) delete u.permission_overrides['com.review']; if (u.id === nu) u.permission_overrides = { ...(u.permission_overrides || {}), 'com.review': true }; });
+      if (en && this._revIsReviewer(nu) && !this._revAbsent()) c.requests.filter(q => ['REVISION', 'DEVUELTA_REVISION'].includes(q.status) && q.review_by !== nu).forEach(q => { q.review_by = nu; this._comEvent(q, 'REVISION_REASIGNADA', 'Nuevo responsable de la revisión comercial: ' + this._revName(), null, null, me);
+        if (q.status === 'REVISION') { (c.alarms || []).filter(a => a.request_id === q.id && a.status === 'PENDIENTE_ATENCION' && a.review_stage).forEach(a => { a.status = 'CANCELADA'; a.version++; }); this._revAlarmStart(q, me); } }); }
+    const derivadas = this._revDue(me); (this.db.auditLog = this.db.auditLog || []).push({ actor_id: me.id, action: 'COM_REVISION_CONFIG', before: prev, after: this._revCfg(), at: new Date().toISOString() });
+    this._save(); return { ...(await this.comReviewConfig()), derivadas }; },
+  async comReviewDecide(id, version, decision, reason) { const me = await this._comMe(), c = this._com(), q = c.requests.find(x => x.id === id); if (!q) throw E('NOT_FOUND');
+    if (!this._revCan(me)) throw E('FORBIDDEN', 'no tenés permiso de revisión comercial'); if (q.requested_by === me.id) throw E('FORBIDDEN', 'no podés revisar tu propia solicitud');
+    if (q.status !== 'REVISION' || q.version !== version) throw E('CONFLICT', 'la solicitud ya no está pendiente de revisión o cambió (estado ' + q.status + ')');
+    if (!['APROBAR', 'DEVOLVER', 'RECHAZAR'].includes(decision)) throw E('BAD_DECISION'); const why = String(reason || '').trim();
+    if (decision !== 'APROBAR' && why.length < 5) throw E('REASON_REQUIRED', 'indicá el motivo'); const now = new Date().toISOString();
+    if (decision === 'APROBAR') this._revToAdmin(q, 'REVISION_APROBADA', why, 'APROBADA', me);
+    else { Object.assign(q, { status: decision === 'DEVOLVER' ? 'DEVUELTA_REVISION' : 'RECHAZADA', review_state: decision === 'DEVOLVER' ? 'DEVUELTA' : 'RECHAZADA', reviewed_at: now, reviewed_by: me.id, version: q.version + 1, updated_at: now },
+        decision === 'RECHAZAR' ? { decided_by: me.id, decided_at: now, decided_as: 'REVISOR_COMERCIAL' } : {});
+      this._alarmCloseOnResolution(q, me); const n = this._comEvent(q, decision === 'DEVOLVER' ? 'REVISION_DEVUELTA' : 'REVISION_RECHAZADA', why, null, null, me);
+      this._comNotify(q, n, q.requested_by, decision === 'DEVOLVER' ? 'REVISION_DEVUELTA' : 'RECHAZADA', 'Autorización ' + q.number + (decision === 'DEVOLVER' ? ' · modificaciones solicitadas' : ' · rechazada en la revisión comercial'), why);
+      c.revMail = c.revMail || []; c.revMail.push({ request: q.number, kind: decision === 'DEVOLVER' ? 'REVISION_DEVUELTA' : 'REVISION_RECHAZADA', to: [this._comName(q.review_by), this._comName(me.id), this._comName(q.requested_by)].filter((x, i, a) => x && a.indexOf(x) === i), cc: 'ninguna' }); }
+    this._save(); return { id: q.id, number: q.number, status: q.status, version: q.version, approver: this._comName(q.assigned_approver_id) }; },
+  async comReviewResubmit(id, version, terms, notes, comment) { const me = await this._comMe(), c = this._com(), q = c.requests.find(x => x.id === id);
+    if (!q || q.requested_by !== me.id || !hasPerm(me, 'com.request')) throw E('FORBIDDEN'); if (q.status !== 'DEVUELTA_REVISION' || q.version !== version) throw E('CONFLICT', 'la solicitud no está devuelta para modificar o cambió');
+    const cl = c.clients.find(x => x.id === q.client_id), before = q.current_terms, t = this._comTerms(q.kind, terms || q.current_terms, cl, arDate(q.created_at)), r = this._revCfg(), now = new Date().toISOString();
+    const directo = !r.enabled ? 'OMITIDA_DESACTIVADA' : this._revAbsent() ? 'OMITIDA_AUSENCIA' : !this._revIsReviewer(r.user) ? 'OMITIDA_SIN_REVISOR' : null;
+    Object.assign(q, { current_terms: t, notes: String(notes || '').trim().slice(0, 600) || q.notes, status: 'REVISION', review_state: 'PENDIENTE', review_by: r.user || q.review_by, review_round: (q.review_round || 1) + 1, review_since: now, version: q.version + 1, updated_at: now });
+    if (!directo) { const n = this._comEvent(q, 'REVISION_REENVIADA', String(comment || '').trim() || null, before, t, me); this._comNotify(q, n, q.review_by, 'NUEVA', 'Autorización ' + q.number + ' · corregida y reenviada a revisión', comment || ''); this._revAlarmStart(q, me);
+      c.revMail = c.revMail || []; c.revMail.push({ request: q.number, kind: 'REVISION_REENVIADA', to: [this._comName(q.review_by), this._comName(q.requested_by)], cc: 'ninguna' }); }
+    else { this._comEvent(q, 'REVISION_CORREGIDA', String(comment || '').trim() || null, before, t, me); this._revToAdmin(q, 'REVISION_OMITIDA', directo === 'OMITIDA_AUSENCIA' ? 'Revisión comercial omitida por ausencia de ' + this._revName() : directo === 'OMITIDA_DESACTIVADA' ? 'Revisión comercial desactivada por Administración' : 'Revisión comercial omitida: el revisor no está habilitado', directo, me); }
+    this._save(); return { id: q.id, number: q.number, status: q.status, version: q.version, round: q.review_round }; },
+  async comReviewTakeover(id, version, reason) { const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo un Administrador General puede intervenir');
+    if (String(reason || '').trim().length < 5) throw E('REASON_REQUIRED', 'indicá el motivo de la intervención'); const q = c.requests.find(x => x.id === id); if (!q) throw E('NOT_FOUND');
+    if (q.status !== 'REVISION' || q.version !== version) throw E('CONFLICT', 'la solicitud ya no está pendiente de revisión o cambió (estado ' + q.status + ')');
+    this._revToAdmin(q, 'REVISION_INTERVENIDA', 'Intervención de ' + me.full_name + ': ' + String(reason).trim(), 'INTERVENIDA', me); this._save(); return { id: q.id, number: q.number, status: q.status, version: q.version, approver: this._comName(q.assigned_approver_id) }; },
+  async comInbox(filter, limit = 30, offset = 0) { const me = await this._comMe(), c = this._com(), adm = this._comViewer(me), rev = this._revCan(me), apr = hasPerm(me, 'com.approve');
+    if (!(adm || rev || apr)) throw E('FORBIDDEN'); if (this._revDue(null)) this._save();
+    const st = { REVISION: ['REVISION'], ADMINISTRACION: ['PENDIENTE'], DEVUELTAS: ['DEVUELTA', 'DEVUELTA_REVISION'], APROBADAS: ['APROBADA', 'APROBADA_MOD'], RECHAZADAS: ['RECHAZADA'], PENDIENTES: ['REVISION', 'PENDIENTE'] }[filter || 'TODAS'] || null;
+    const open = q => !['REVISION', 'PENDIENTE'].includes(q.status);
+    return c.requests.filter(q => (adm || (rev && (q.review_by === me.id || q.reviewed_by === me.id)) || (apr && q.assigned_approver_id === me.id)) && (!st || st.includes(q.status)))
+      .sort((a, b) => open(a) - open(b) || b.updated_at.localeCompare(a.updated_at)).slice(offset, offset + Math.min(limit, 100)).map(q => this._comView(q, true)); },
 };
