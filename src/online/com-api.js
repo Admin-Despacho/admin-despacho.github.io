@@ -9,6 +9,7 @@ export const SupabaseCom = {
   comMailCopyAuthorize(addresses, scope, confirm) { return this._rpc('com_mail_copy_authorize', { p_addresses: addresses, p_scope: scope, p_confirm: confirm }); },
   comMailCopyRevoke(addresses) { return this._rpc('com_mail_copy_revoke', { p_addresses: addresses }); },
   comMailIncidentResolve(id, action, confirm, note) { return this._rpc('com_mail_incident_resolve', { p_incident: id, p_action: action, p_confirm: confirm, p_note: note }); },
+  comSetUsd(p_rate) { return this._rpc('com_set_usd_ars',{p_rate}); },
   comConfig() { return this._rpc('com_config', {}); },
   comOrderAlerts(orders, cuits) { return this._rpc('com_order_alerts', { p_orders: orders, p_cuits: cuits }); },   // «CONSULTAR APROBACIÓN» (solo lectura)
   // ALARMA URGENTE (servidor: emisión, escalamiento a 3 min por pg_cron, atender, historial inmutable)
@@ -167,6 +168,7 @@ export const DemoCom = {
     const n = ev && (this.db.com.alarmNotifs || []).find(x => x.id === ev.notification_id);
     return { destinatario: this._comName(a.initial_user), campana: ev ? 'REGISTRADA' : 'SIN_REGISTRO', push: n ? (n.push || 'QUEUED') : null, push_error: null, dispositivos: null, origen: (cr && cr.destinatario_inicial) || 'CONFIGURADO' }; },
   _comName(id) { const u = (this.db.users || []).find(x => x.id === id); return u ? u.full_name + (u.role === 'ADMIN' ? ' — Administrador General' : u.role === 'COMERCIAL' ? ' — Comercial' : u.role === 'ENCARGADO_COMERCIAL' ? ' — Encargado comercial' : '') : null; },
+  async comSetUsd(rate) { if(!this._comAdmin(await this._comMe())||!(rate>0))throw E('FORBIDDEN'); Object.assign(this._com().settings,{usd_ars:rate,usd_at:new Date().toISOString()});this._save();return rate; },
   async comConfig() {
     const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me), a = c.assignments[me.id];
     // B-W04 (= servidor): con el módulo COMERCIAL restringido (o sin permisos del módulo) no se entrega la configuración
@@ -359,7 +361,7 @@ export const DemoCom = {
     const q = { id: 'aut-' + (++c.seq), number: 'AUT-' + String(c.seq).padStart(6, '0'), kind, client_id: cl.id, client: { id: cl.id, erp_id: cl.erp_id, razon_social: cl.razon_social, nombre: cl.nombre, doc_type: cl.doc_type, doc_number: cl.doc_number, cuit: cl.cuit },
       channel: a.channel, branch: a.branch || null, cartera_label: a.cartera_label || null, requested_by: me.id, assigned_approver_id: ap, order_ref: String(orderRef || '').trim().slice(0, 60) || null, notes: String(notes || '').trim().slice(0, 600) || null,
       original_terms: t, current_terms: t, final_terms: null, kpi: kind === 'FINANCIACION' ? this._comKpi(cl.id) : { status: 'NO_APLICA' }, status: 'PENDIENTE', decided_by: null, decided_at: null, decided_as: null, version: 1, op_id: opId || null, created_at: now, updated_at: now };
-    this._revOnCreate(q);   // 15/12: revisión comercial (o su excepción registrada)
+    q.usd_ars=c.settings.usd_ars; this._revOnCreate(q);   // 15/12: revisión comercial (o su excepción registrada)
     c.requests.push(q); this._comEvent(q, 'ENVIADA', null, null, t, me);
     if (q.status === 'REVISION') { const rn = this._comEvent(q, 'REVISION_PENDIENTE', 'Revisión comercial: ' + this._revName(), null, null, me);
       this._comNotify(q, rn, q.review_by, 'NUEVA', 'Autorización ' + q.number + ' · revisión comercial pendiente', (kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + cl.razon_social);
@@ -847,7 +849,7 @@ export const DemoCom = {
       raised_by: q.requested_by, raised_at: now, initial_user: q.review_by, escalate_at: now, escalated_at: now, escalated_to: [], review_stage: true, status: 'PENDIENTE_ATENCION', attended_by: null, attended_at: null, op_id: 'REV:' + q.id + ':' + q.review_round, version: 1 };
     c.alarms.push(a); this._alarmEvent(a, 'CREADA', me.id, { origen: 'REVISION_COMERCIAL', solicitud: q.number, automatica: true });
     this._alarmNotify(a, q.review_by, 'COM_ALARMA', 'REVISIÓN COMERCIAL · NUEVA SOLICITUD', 'Autorización ' + q.number + ' · ' + (q.kind === 'ECHEQ' ? 'Aceptación de E-CHEQ' : 'Financiación propia') + ' · ' + q.client.razon_social + ' · tocá para ATENDER', me.id); },
-  _revOnCreate(q) { const r = this._revCfg(); if (!r.enabled) return;
+  _revOnCreate(q) { if(q.kind!=='FINANCIACION')return; const r = this._revCfg(); if (!r.enabled) return;
     if (r.user && q.requested_by === r.user) q.review_state = 'NO_APLICA_PROPIA'; else if (!this._revIsReviewer(r.user)) q.review_state = 'NO_APLICA_SIN_REVISOR';
     else if (this._revAbsent()) q.review_state = 'NO_APLICA_AUSENCIA'; else Object.assign(q, { status: 'REVISION', review_state: 'PENDIENTE', review_by: r.user, review_round: 1, review_since: q.created_at }); },
   _revRoute(q) { const c = this.db.com, key = q.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL:' + q.branch, t = c.routing[key]; return (this.db.users || []).some(u => u.id === t && u.status === 'ACTIVO') ? t : q.assigned_approver_id; },

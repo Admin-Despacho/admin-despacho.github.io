@@ -1,3 +1,4 @@
+import { usdLabel, parseRate } from './com-usd.js';
 // AUTORIZACIONES COMERCIALES · pantallas con el DISEÑO APROBADO (HTML de referencia). Liviano para celular: sin librerías,
 // búsqueda en el servidor, sin descargar el padrón ni archivos financieros. El servidor valida TODO (permisos, términos, decisiones).
 import '../styles/com.css';
@@ -373,11 +374,11 @@ async function mount(api, me, host) {
       (st.type === 'ECHEQ' ? '<div id="cPre" class="spanall" aria-live="polite">' + (st.client ? '<p class="micro">Consultando pre-aprobación…</p>' : '<p class="micro">Elegí un cliente para ver si tiene pre-aprobación de E-CHEQ vigente.</p>') + '</div>' : '') +
       '<div class="field"><span>' + (a && a.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL') + '</span><div class="input" style="background:var(--soft)">' + esc(a ? (a.channel === 'CARTERA' ? 'Cartera · ' + (a.cartera_label || '') : a.branch === 'SAN_JUAN' ? 'San Juan' : 'Montecaseros') : '—') + '</div></div>' +
       '<div class="field"><span>RESPONSABLE DE APROBACIÓN</span><div class="input" style="background:var(--soft)"><b>' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : '—') + '</b><small style="display:block;color:var(--mut)">Asignación automática</small></div></div>' +
-      '<label class="field"><span>IMPORTE SOLICITADO</span><input class="input" id="cAmount" inputmode="decimal" placeholder="Ej.: 2750000 o 597986,25"></label>' +
+      '<label class="field"><span>IMPORTE SOLICITADO (ARS)</span><input class="input" id="cAmount" inputmode="decimal" placeholder="Ej.: 2750000 o 597986,25"><small id="usdLive" style="color:var(--teal);font-weight:800" aria-live="polite"></small></label>' +
       (st.type === 'FINANCIACION' ? calForm('c', { k: 1, freq: '', first: '', base: arDate() })
         : '<label class="field"><span>VENCIMIENTO DEL E-CHEQ</span><input class="input" type="date" id="cDue" min="' + today + '" max="' + addDays(today, s.cheq_max_days) + '"></label><label class="field"><span>EMISOR (vacío = el mismo cliente)</span><input class="input" id="cIssuer" placeholder="Nombre del emisor"></label><label class="field"><span>CUIT DEL EMISOR</span><input class="input" id="cIssuerCuit" inputmode="numeric" placeholder="Opcional"></label>') +
       '<label class="field spanall"><span>OBSERVACIONES (opcional)</span><textarea class="input" id="cNotes" rows="2" maxlength="600" placeholder="Información adicional para quien autoriza"></textarea></label></div>' +
-      '<button class="btn primary wfull" type="button" id="cSend"' + (a ? '' : ' disabled') + '>' + (revOn() && !cfg.review.absent_now && cfg.review.reviewer && String(cfg.review.reviewer).split(' — ')[0] !== me.full_name ? 'Enviar solicitud a revisión de ' + esc(String(cfg.review.reviewer).split(' — ')[0]) : 'Enviar solicitud a ' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : 'aprobación')) + '</button>' +
+      '<button class="btn primary wfull" type="button" id="cSend"' + (a ? '' : ' disabled') + '>' + (st.type === 'FINANCIACION' && revOn() && !cfg.review.absent_now && cfg.review.reviewer && String(cfg.review.reviewer).split(' — ')[0] !== me.full_name ? 'Enviar solicitud a revisión de ' + esc(String(cfg.review.reviewer).split(' — ')[0]) : 'Enviar solicitud a ' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : 'aprobación')) + '</button>' +
       '<p class="micro">El correo al aprobador queda preparado (sin envío real hasta su autorización). La alerta interna le llega al instante.</p></section>' +
       '<section class="card"><div class="sectionhead"><h2>Recientes</h2><button class="btn outline" type="button" id="goHist">▤ Ver historial completo</button></div><div id="cRecent">' + recentHtml(mine) + '</div></section></div>';
     host.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { st.type = b.dataset.type; render(); });
@@ -389,7 +390,7 @@ async function mount(api, me, host) {
     const sendState = () => { const b = $('#cSend'); if (!b || !a) return; const blk = st.type === 'FINANCIACION' && !(cal && cal.ok); b.disabled = blk; b.title = blk && cal ? cal.error.message : ''; };
     const calUpd = $('#cSched') ? calWire('c', arDate(), amountOf, c => { cal = c; sendState(); }) : null;
     const drawKpi = () => { const kb = $('#cKpi'); if (kb && st.client) kb.innerHTML = kpiBox(st.kpi, amountOf()); };
-    const sched = () => { if (calUpd) calUpd(); const kb = $('#cKpi'); if (kb && st.client && !kpiRango(kb, amountOf())) drawKpi(); sendState(); };   // al escribir el monto: solo barra y texto, sin otra consulta
+    const sched = () => { if ($('#usdLive')) $('#usdLive').textContent = usdLabel(amountOf(),cfg.settings.usd_ars); if (calUpd) calUpd(); const kb = $('#cKpi'); if (kb && st.client && !kpiRango(kb, amountOf())) drawKpi(); sendState(); };   // al escribir el monto: solo barra y texto, sin otra consulta
     if ($('#cAmount')) $('#cAmount').oninput = sched; drawKpi(); sched();
     // actualización de la app con el formulario abierto: mientras haya datos escritos y sin enviar, la recarga se POSTERGA (main.js · busy)
     { const card = $('#cSend') && $('#cSend').closest('section'), dirty = () => ['#cSearch', '#cOrder', '#cAmount', '#cNotes', '#cFirst'].some(k => $(k) && $(k).value.trim());
@@ -665,7 +666,7 @@ async function mount(api, me, host) {
     return '<section class="card" style="margin-top:14px" data-rv-panel><div class="sectionhead"><h2>Revisión comercial previa a Administración</h2><span class="micro">Comercial → Revisión → Administración → Resultado</span></div>' +
       '<div class="rv-config"><dl><div><dt>Estado</dt><dd data-rv-estado>' + (rv.enabled ? 'ENCENDIDA' : 'APAGADA (circuito anterior)') + '</dd></div><div><dt>Responsable</dt><dd>' + esc(String(rv.reviewer || '—').split(' — ')[0]) + '</dd></div>' +
       '<div><dt>Ahora</dt><dd>' + (rv.absent_now ? 'Ausente' : 'Disponible') + '</dd></div><div><dt>Pendientes de revisión</dt><dd>' + (rv.pending ?? 0) + '</dd></div><div><dt>Devueltas al comercial</dt><dd>' + (rv.returned ?? 0) + '</dd></div></dl></div>' +
-      '<div class="fg" style="margin-top:10px"><label class="field spanall"><span><input type="checkbox" id="rvOn"' + (rv.enabled ? ' checked' : '') + '> Revisión comercial ACTIVA para las solicitudes NUEVAS (apagada = funcionamiento anterior; las pendientes pasan a Administración)</span></label>' +
+      '<div class="fg" style="margin-top:10px"><label class="field spanall"><span><input type="checkbox" id="rvOn"' + (rv.enabled ? ' checked' : '') + '> Revisión comercial ACTIVA solo para financiación propia nueva. E-CHEQ va directamente a Administración (apagada = funcionamiento anterior; las pendientes pasan a Administración)</span></label>' +
       '<label class="field"><span>RESPONSABLE DE LA REVISIÓN</span><select id="rvUser"><option value="">— elegí —</option>' + (rv.candidates || []).map(u => '<option value="' + esc(u.id) + '"' + (u.id === rv.reviewer_id ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select></label>' +
       '<label class="field"><span>DISPONIBILIDAD</span><select id="rvAbs"><option value="0"' + (ab.manual ? '' : ' selected') + '>Disponible</option><option value="1"' + (ab.manual ? ' selected' : '') + '>Ausente</option></select></label>' +
       '<label class="field"><span>AUSENCIA · INICIO (opcional)</span><input class="input" type="datetime-local" id="rvFrom" value="' + dtl(ab.from) + '"></label>' +
@@ -893,11 +894,18 @@ async function mount(api, me, host) {
       '<p class="micro" id="alPush">Push con la app cerrada (dispositivos registrados): ' + (Array.isArray(ps) && ps.length ? ps.map(x => '<b>' + esc(String(x.usuario || '').split(' — ')[0]) + '</b> ' +
         (x.dispositivos_activos > 0 ? x.dispositivos_activos + ' activo(s)' : '<span style="color:#b42318">ninguno</span>')).join(' · ') : '—') + '. El sonido de la app no reemplaza la suscripción push.</p>' +
       '<button class="btn outline" type="button" id="alSave">Guardar destinatarios</button> <span class="micro" id="alRes"></span></section>' +
+      (cfg.is_admin ? '<section class="card" style="margin-top:14px"><div class="sectionhead"><h2>Tipo de cambio · USD</h2></div><p class="micro">'+usdLabel(0,s.usd_ars)+(s.usd_at?' · '+new Date(s.usd_at).toLocaleString('es-AR'):'')+'</p><div class="row" style="flex-wrap:wrap;gap:10px"><label class="field"><span>PESOS POR 1 USD</span><input class="input" id="fxRate" inputmode="decimal" placeholder="Ej. 1250,50" value="'+(s.usd_ars?Number(s.usd_ars).toFixed(4).replace('.',','):'')+'"></label><button class="btn primary" id="fxSave" type="button">Guardar cotización</button></div><p class="micro">Solo para nuevas solicitudes. Los importes se autorizan en pesos.</p></section>':'') +
       (rv ? revPanelHtml(rv) : '') +
       renderMailPanel(mailSettings) +
       '<section class="card" style="margin-top:14px"><div class="sectionhead"><h2>Padrón de clientes</h2><span class="micro">listado_clientes.xlsx · sin duplicar, con historial</span></div><input type="file" id="pFile" accept=".xlsx,.xls"><div id="pRes" class="micro"></div></section>' +
       '<section class="card" style="margin-top:14px"><div class="sectionhead"><h2>Score externo · futuro</h2></div><p class="micro">XFact / Veraz: integración preparada para el futuro. No se consulta ningún servicio externo ni se simula una consulta oficial.</p></section>';
     wireMailPanel(host, api, () => render());
+    if ($('#fxSave')) $('#fxSave').onclick=async e=>{
+      const b=e.currentTarget,rate=parseRate($('#fxRate').value);
+      if(!rate)return toast('Ingresá un valor positivo sin separador de miles, por ejemplo 1250,50.',true);
+      b.disabled=true;
+      try{await api.comSetUsd(rate);toast('Cotización guardada');await vGeneral(m)}catch(err){toast(errMsg(err),true)}finally{b.disabled=false}
+    };
     if (rv) wireRevPanel(rv, () => vGeneral(m));
     $('#sSave').onclick = async () => { try { cfg.settings = await api.comSetSettings({ kpi_months: Number($('#sMonths').value), floor_pct: Number($('#sFloor').value), ceiling_pct: Number($('#sCeil').value), kpi_partial_rule: $('#sRule').value, kpi_source_verified: $('#sVerified').checked }); toast('Parámetros guardados.'); } catch (e) { toast(errMsg(e), true); } };
     host.querySelectorAll('[data-route]').forEach(sel => sel.onchange = async () => { try { await api.comSetRouting(sel.dataset.route, sel.value || null); toast('Aprobador actualizado.'); } catch (e) { toast(errMsg(e), true); render(); } });

@@ -101,8 +101,8 @@ async def main():
                 await tap(pg, f'[data-select="{fin["id"]}"]'); await pg.wait_for_timeout(900); await tap(pg, '[data-dec="APROBAR"]'); await modal_ok(pg)
                 q = await pg.evaluate(Q, fin['id'])
                 res('RV-06 Wilfredo [móvil]: aprueba con la pantalla de siempre → APROBADA; la alarma administrativa se cierra', q['status'] == 'APROBADA' and not any(a['s'] == 'PENDIENTE_ATENCION' for a in q['alarms']), q)
-                # ===== RV-07 · E-CHEQ: Maxi devuelve → el comercial corrige la MISMA solicitud y reenvía =====
-                await relog(pg, 'comercial.montecaseros@okdespacho.demo'); chq = await acom.crear(pg, 'e2e-rev-chq', 'ECHEQ')
+                # ===== RV-07 · Financiación: Maxi devuelve → el comercial corrige la MISMA solicitud y reenvía =====
+                await relog(pg, 'comercial.montecaseros@okdespacho.demo'); chq = await acom.crear(pg, 'e2e-rev-chq', 'FINANCIACION')
                 await relog(pg, 'maxi@okdespacho.demo'); await minimizar(pg); await vista(pg, 'gerencia')
                 await tap(pg, f'[data-select="{chq["id"]}"]'); await pg.wait_for_timeout(800); await tap(pg, '[data-rv="DEVOLVER"]')
                 await pg.wait_for_selector('#rvGo'); await tap(pg, '#rvGo'); await pg.wait_for_timeout(700); sin = await pg.evaluate(TXT, '#comToast')
@@ -154,7 +154,7 @@ async def main():
                 await relog(pg, 'encargado@okdespacho.demo'); await minimizar(pg)
                 tabs = await pg.evaluate('()=>[...document.querySelectorAll("#comNav [data-tab]")].map(b=>b.dataset.tab)')
                 await vista(pg, 'historial'); alc = await pg.evaluate('()=>[...document.querySelectorAll("#hScope option")].map(o=>o.value)')
-                await relog(pg, 'comercial.montecaseros@okdespacho.demo'); er = await acom.crear(pg, 'e2e-rev-enc', 'ECHEQ')
+                await relog(pg, 'comercial.montecaseros@okdespacho.demo'); er = await acom.crear(pg, 'e2e-rev-enc', 'FINANCIACION')
                 await relog(pg, 'encargado@okdespacho.demo'); await vista(pg, 'gerencia'); await pg.select_option('#gFilter', 'TODAS'); await pg.wait_for_timeout(1000)
                 total = await pg.evaluate('()=>document.querySelectorAll("[data-select]").length'); await tap(pg, f'[data-select="{er["id"]}"]'); await pg.wait_for_timeout(900)
                 acc = await pg.evaluate('()=>[...document.querySelectorAll("[data-rv]")].map(b=>b.innerText.trim())'); dec = await pg.evaluate('()=>document.querySelectorAll("[data-dec]").length')
