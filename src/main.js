@@ -72,10 +72,10 @@ async function loadLegacy() {
         throw e; } }, status: id => api.routeStatus(id), subscribe: cb => api.subscribe(cb) }
   };
   window.OKD_INDEX_ORDER_INVOICES = async (file, records) => {
-    if (api.mode !== 'online') { if (api.comIndexOrders) await api.comIndexOrders(records.map(order => ({ id: order.id, invoices: order.facturas }))); return; }   // demo: = noc_import_orders
+    if (api.mode !== 'online') { if (api.comIndexOrders) await api.comIndexOrders(records.map(order => ({ id: order.id, invoices: order.facturas, refac: order.refac || [] }))); return; }   // demo: = noc_import_orders
     const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
     const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-    const orders = records.map(order => ({ id: order.id, invoices: order.facturas }));
+    const orders = records.map(order => ({ id: order.id, invoices: order.facturas, ...(order.refac && order.refac.length ? { refac: order.refac } : {}) }));   // 15/12: refacturación informada en «Obs Pedido»
     await api._rpc('noc_import_orders', { p_hash: hash, p_orders: orders });
   };
   window.OKD_SYNC_RECEIPT_ITEMS = async records => {
@@ -339,7 +339,7 @@ async function route() {
         if (window.matchMedia('(max-width:1000px)').matches) setTimeout(() => { const sc = document.querySelector('.up:not([hidden])'); if (sc) sc.scrollTop = 0; window.scrollTo(0, 0); }, 0); }
     });
   }
-  ME = me; window.OKD_ME = { id: me.id, allDrafts: hasPerm(me, 'routes.manage_all_drafts') };
+  ME = me; window.OKD_ME = { id: me.id, full_name: me.full_name || '', allDrafts: hasPerm(me, 'routes.manage_all_drafts') };   // full_name: registro de la refacturación informada (15/12)
   wireSwitcher(() => ME); watchRevocation(api, () => ME, v => { ME = v; });   // permisos cambiados con la sesión abierta
   // Permisos cambiados con la sesión abierta, SIN perder lo escrito:
   //  · Vehículos: se redibuja conservando pestaña, formulario abierto y lo escrito (window.__okdKeepState); lo revocado queda deshabilitado.

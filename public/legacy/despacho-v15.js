@@ -544,6 +544,103 @@ const ComprobanteMatcher = {
   }
 };
 
+/* ---------------- Refacturación (15/12/2026) ----------------
+   Administración informa en «Obs Pedido» el comprobante que REEMPLAZA a la NDP/factura original (p. ej. «REFACTURACION FAC [A] 0099-00001234»).
+   Solo cuando el comprobante original quedó con saldo $0 (o perdió su vinculación) se toma como FUENTE DEL SALDO el nuevo comprobante, siempre
+   que figure en Saldo comprobante, sea del MISMO CUIT, la coincidencia sea única y no esté usado por otro pedido. Nunca por importe, nombre o fecha.
+   Todo es INFORMATIVO: no bloquea la publicación. Sin referencia verificable queda la contingencia de siempre + aviso amarillo en Revisar. */
+const Refac = {
+  CODE_OK: 'REFACTURACIÓN DETECTADA', CODE_WARN: 'VERIFICAR REFACTURACIÓN', CODE_DONE: 'REFACTURACIÓN REVISADA',
+  // referencias «REFACTURACION FAC [A] 0099-00001234» en cualquier parte del texto; mayúsculas/minúsculas, tildes, espacios y ceros a la izquierda
+  parse(text) {
+    const t = String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase(), out = [];
+    const re = /REFACTURACION\s*[:\-–.]?\s*FAC(?:TURA)?\s*[\[\(]?\s*([ABCEM])\s*[\]\)]?\s*(?:N[°ºO.]?\s*)?(\d{1,5})\s*-\s*(\d{1,9})(?!\d)/g;
+    let m; while ((m = re.exec(t))) {
+      const c = 'FAC [' + m[1] + '] ' + (m[2].replace(/^0+/, '') || '0').padStart(4, '0') + '-' + (m[3].replace(/^0+/, '') || '0').padStart(8, '0');
+      if (!out.includes(c)) out.push(c);
+    }
+    return out;
+  },
+  // clave sin ceros a la izquierda: «FAC [A] 99-1234» = «FAC [A] 0099-00001234»
+  key(c) { const m = String(c || '').toUpperCase().match(/^\s*([A-Z]{3})\s*[\[\(]?\s*([A-Z])\s*[\]\)]?\s*0*(\d+)\s*-\s*0*(\d+)\s*$/); return m ? m[1] + m[2] + m[3] + '-' + m[4] : Normalizer.comp(c); },
+  _map: null, _src: null,
+  byKey(c) {   // UN índice por carga de Saldo comprobante (sin recorrer por pedido)
+    if (this._src !== FinancialIndex.comps) { this._src = FinancialIndex.comps; this._map = new Map();
+      FinancialIndex.comps.forEach(list => list.forEach(g => { const k = this.key(g.comp); if (!this._map.has(k)) this._map.set(k, []); this._map.get(k).push(g); })); }
+    return this._map.get(this.key(c)) || [];
+  },
+  refsOf(row) {   // informe de Pedidos vigente; si no está cargado, lo guardado en el borrador
+    const o = OrderIndex.get(row.mainOrder);
+    if (o) { const refs = o.refac || this.parse((o.obsPedido || '') + ' ' + (o.obs || '')); row.src = row.src || {}; row.src.refacRefs = refs.slice(); return refs; }
+    return (row.src && Array.isArray(row.src.refacRefs)) ? row.src.refacRefs : [];
+  },
+  // evidencia de nota de crédito sobre el comprobante original: NOC del MISMO CUIT por el mismo importe original, emitida el mismo día o después
+  nocOf(orig) {
+    if (!orig || orig.m == null || !orig.cuit) return null;
+    return FinancialIndex.clientRows(orig.key).find(r => r.t === 'NOC' && r.cuit === orig.cuit && r.m != null && Math.abs(Math.abs(r.m) - Math.abs(orig.m)) <= 0.01 && (!orig.d || !r.d || r.d >= orig.d)) || null;
+  },
+  usedElsewhere(n, row) {   // el nuevo comprobante ya es de otro pedido (en la hoja o en el informe) → no se cobra dos veces
+    const k = this.key(n), other = RouteStore.rows.find(x => x !== row && x.auto && ((x.mainDoc && this.key(x.mainDoc) === k) || (x.shipDoc && this.key(x.shipDoc) === k)));
+    if (other) return String(other.mainOrder || other.shipOrder);
+    let found = ''; OrderIndex.byId.forEach(o => { if (!found && o.id !== String(row.mainOrder) && o.id !== String(row.shipOrder || '')
+      && ((o.facturas || []).some(f => this.key(f) === k) || (o.refac || this.parse((o.obsPedido || '') + ' ' + (o.obs || ''))).includes(n))) found = o.id; });
+    return found;
+  },
+  claims: new Map(),
+  // null = no aplica (comportamiento de siempre) · {state:'OK', r, ref} = nuevo comprobante verificado · {state:'VERIFICAR', why}
+  resolve(row) {
+    if (!row.auto || row.stopType && row.stopType !== 'PEDIDO' || row.compLink) return null;
+    const orig = row.mainDoc ? FinancialIndex.findComp(row.mainDoc, row.cliente) : null;
+    if (orig && !(orig.s != null && Math.abs(orig.s) <= 0.004)) return null;   // el original tiene saldo (o no lo informa): reglas de siempre
+    const refs = this.refsOf(row).filter(x => !row.mainDoc || this.key(x) !== this.key(row.mainDoc));
+    const noc = orig ? this.nocOf(orig) : null, from = row.mainDoc || '';
+    const warn = (why, extra) => Object.assign({ state: 'VERIFICAR', why, from, noc: noc ? noc.comp : null, refs }, extra || {});
+    if (!refs.length) return orig && noc ? warn('La ' + Normalizer.compType(from) + ' original tiene una nota de crédito (' + Normalizer.shortComp(noc.comp) + '). Falta identificar el importe de la refacturación.') : null;
+    if (refs.length > 1) return warn('Las observaciones del pedido mencionan más de una refacturación (' + refs.map(Normalizer.shortComp).join(', ') + '). Falta identificar el importe.');
+    const ref = refs[0], cand = this.byKey(ref), ccRec = FinancialIndex.findCC(orig ? orig.cuit : '', row.cliente), cuit = (orig && orig.cuit) || (ccRec && ccRec.cuit) || '';
+    if (!cand.length) return warn('La refacturación ' + Normalizer.shortComp(ref) + ' informada en el pedido no figura en Saldo comprobante. Falta identificar el importe.', { ref });
+    if (!cuit) return warn('No se puede confirmar el cliente de ' + Normalizer.shortComp(ref) + ' (sin CUIT). Falta identificar el importe.', { ref });
+    const same = cand.filter(g => g.cuit === cuit);
+    if (!same.length) return warn('La refacturación ' + Normalizer.shortComp(ref) + ' figura en Saldo comprobante a nombre de OTRO cliente: no se vincula.', { ref });
+    if (same.length > 1) return warn('Hay más de un comprobante ' + Normalizer.shortComp(ref) + ' para este cliente: no se puede elegir uno.', { ref });
+    const r = same[0];
+    if (r.s == null) return warn('La refacturación ' + Normalizer.shortComp(ref) + ' figura en Saldo comprobante SIN saldo. Falta identificar el importe.', { ref });
+    const usado = this.usedElsewhere(ref, row) || (this.claims.has(this.key(ref)) && this.claims.get(this.key(ref)) !== row.id ? String((RouteStore.rows.find(x => x.id === this.claims.get(this.key(ref))) || {}).mainOrder || '') : '');
+    if (usado) return warn('La refacturación ' + Normalizer.shortComp(ref) + ' ya corresponde al pedido ' + usado + ': no se cobra dos veces.', { ref });
+    this.claims.set(this.key(ref), row.id);
+    return { state: 'OK', r, ref: r.comp, from, noc: noc ? noc.comp : null, saldo: r2(Math.max(0, r.s)) };
+  },
+  // después del cálculo: forma de pago del comprobante vigente (si no la eligió el operario) y conciliación del importe manual de refacturación
+  after(row) {
+    const f = row.calc && row.calc.refac;
+    if (!row.payMainManual) {
+      if (f && f.state === 'OK') { const v = Config.payFor(f.ref); if (row.payMain !== v) { row.payMain = v; row.refacPay = true; } }
+      else if (row.refacPay && row.mainDoc) { row.payMain = Config.payFor(row.mainDoc); row.refacPay = false; }
+    }
+    if (f && f.state === 'OK' && row.refacManual && !row.refacManual.reemplazado) {   // apareció el comprobante en una carga nueva: manda el saldo verificado
+      const antes = row.refacManual.amount; row.refacManual.reemplazado = { at: new Date().toISOString(), saldo: f.saldo, comp: f.ref };
+      if (row.montoManual && manualSaldoOk(row)) { row.montoManual = false; row.montoMercaderiaManual = null; row.saldoRevisado = null; row.manualBase = undefined; }
+      RouteStore.log({ tipo: 'refacturación: el saldo verificado reemplaza al importe del operario', pedido: row.mainOrder, comprobante: f.ref, informado: antes, saldo: f.saldo });
+    }
+    if (f && f.state === 'OK' && row.refacManual && row.refacManual.reemplazado && Math.abs(row.refacManual.amount - f.saldo) > 0.004)
+      row.calc.flags.push({ level: 'info', code: 'DIFERENCIA DE REFACTURACIÓN', text: 'El operario había informado ' + ars(row.refacManual.amount) + '; el nuevo comprobante ' + Normalizer.shortComp(f.ref) + ' trae saldo ' + ars(f.saldo) + '. Se usa el saldo verificado.' });
+  },
+  doc(row) { const f = row.calc && row.calc.refac; return f && f.state === 'OK' ? f.ref : row.mainDoc; },   // comprobante VIGENTE (hoja, PDF, pantalla)
+  pending(row) { const f = row.calc && row.calc.refac; return !!(f && f.state === 'VERIFICAR' && !row.refacManual); },
+  // aviso compacto (fila, detalle y Revisar); el detalle ampliado solo al desplegar
+  html(row, opts) {
+    const f = row.calc && row.calc.refac, o = opts || {}; if (!f) return '';
+    const c = row.calc, cut = f.state === 'OK' && c.mainCollect != null && c.mainCollect < f.saldo - 0.004;
+    if (f.state === 'OK') return '<div class="refac ok" data-refac="OK"><b>🟢 Refacturación detectada</b><span>' + esc(f.ref) + ' · Saldo ' + ars(f.saldo) + '</span><small>Se utiliza el saldo del nuevo comprobante' +
+      (cut ? ' · con el tope de cuenta corriente se cobra ' + ars(c.mainCollect) : '') + '.</small>' +
+      (row.refacManual && row.refacManual.reemplazado && Math.abs(row.refacManual.amount - f.saldo) > 0.004 ? '<small class="refacdif" data-refacdif>Diferencia: el operario había informado ' + ars(row.refacManual.amount) + '; se usa el saldo verificado ' + ars(f.saldo) + '.</small>' : '') +
+      '<details><summary>Ver detalle</summary><small>Pedido ' + esc(row.mainOrder) + ' · comprobante original ' + esc(f.from || '—') + ' (saldo $0)' + (f.noc ? ' · nota de crédito ' + esc(f.noc) : '') + ' · nuevo comprobante ' + esc(f.ref) + ' (mismo CUIT ' + esc(f.r.cuit) + ').</small></details></div>';
+    if (row.refacManual) return '<div class="refac done" data-refac="MANUAL"><b>✓ Refacturación revisada</b><small>Importe informado por el operario: ' + ars(row.refacManual.amount) + '.</small></div>';
+    return '<div class="refac warn" data-refac="VERIFICAR"><b>🟡 Verificar refacturación</b><small>' + esc(f.why) + '</small>' +
+      (o.go ? '<button class="btn soft" type="button" data-refacgo="' + esc(row.id) + '">Revisar importe</button>' : '') + '</div>';
+  }
+};
+
 /* ---------------- CalculationEngine (v3) ----------------
    SALDO CUENTA CORRIENTE = TOPE REAL DE COBRO, salvo créditos antiguos concretos e identificados.
    Por cliente:  saldo ajustado = Saldo CC + créditos antiguos (con fecha, > límite, con saldo abierto).
@@ -581,8 +678,9 @@ const CalculationEngine = {
   computeAll(rows) {
     rows.forEach(r => Money.restaurarMarca(r));   // 03/12/2026: la marca del operario manda (borradores con la marca anulada por el piso anterior)
     const auto = rows.filter(r => r.auto);
+    Refac.claims = new Map();   // 15/12: un nuevo comprobante de refacturación lo toma UN solo pedido de la hoja
     // 1) datos base de cada entrega
-    auto.forEach(r => { r.calc = this.base(r); });
+    auto.forEach(r => { r.calc = this.base(r); Refac.after(r); });
     // 2) agrupar por cliente con cuenta corriente y repartir el tope
     const groups = new Map();
     auto.forEach(r => { const c = r.calc; if (c.ready) { if (!groups.has(c.key)) groups.set(c.key, []); groups.get(c.key).push(r); } });
@@ -623,7 +721,11 @@ const CalculationEngine = {
       else if (r.s === 0) note(label + ' sin saldo pendiente (Saldo Comp. = $0).');
       return r2(Math.max(0, r.s));
     };
-    if (!row.mainDoc) {
+    const rf = c.refac = Refac.resolve(row);   // 15/12/2026 · refacturación informada en «Obs Pedido»
+    if (rf && rf.state === 'OK') {
+      mainR = rf.r;
+      flag('info', Refac.CODE_OK, Normalizer.shortComp(rf.ref) + ' · saldo ' + ars(rf.saldo) + ' · reemplaza a ' + (Normalizer.shortComp(rf.from) || 'el comprobante sin vincular') + ' (saldo $0). Se utiliza el saldo del nuevo comprobante.');
+    } else if (!row.mainDoc) {
       missing = true;
       const nf = row.src && /no\s*factur/i.test(row.src.estadoFactura || '');
       if (row.compNone) flag('error', nf ? 'SIN COMPROBANTE / NO FACTURADO' : 'SIN COMPROBANTE / NO ENCONTRADO', 'El operador indicó que ningún comprobante corresponde. Monto pendiente.');
@@ -658,7 +760,9 @@ const CalculationEngine = {
         }
       }
     }
-    if (mainR) c.mainDue = dueOf(mainR, 'Comprobante principal');
+    if (rf && rf.state === 'VERIFICAR') flag(row.refacManual ? 'info' : 'warn', row.refacManual ? Refac.CODE_DONE : Refac.CODE_WARN,
+      row.refacManual ? 'Importe informado por el operario: ' + ars(row.refacManual.amount) + ' (' + rf.why + ')' : rf.why + ' Si corresponde, cargá el importe en Revisar.');
+    if (mainR) c.mainDue = dueOf(mainR, rf && rf.state === 'OK' ? 'Nuevo comprobante (refacturación)' : 'Comprobante principal');
     if (shipR && !(c.shipProv && ['DIFFERENCE', 'KEPT'].includes(c.shipProv.status))) c.shipDue = dueOf(shipR, 'NDP de envío');
     else if (c.shipProv) { c.shipDue = c.shipProv.amount; row.shipProvSeen = true; }
     const ref = mainR || shipR;
@@ -1441,6 +1545,7 @@ const Publisher = {
     const noAddr = rows.filter(r => r.stopType === 'TAREA' ? !String(r.domicilio || '').trim() : (!String(r.domicilio || '').trim() || !String(r.localidad || '').trim())).length; if (noAddr) add('warn', noAddr + ' parada(s) sin domicilio completo');
     // los bultos son OPCIONALES: vacío o 0 no es error ni revisión
     const warns = deliveryRows.filter(r => { const st = baseStatus(r); return !st.blocking && st.issues.some(i => i.level === 'warn'); }).length; if (warns) add('warn', warns + ' entrega(s) con advertencias');
+    const rfw = deliveryRows.filter(r => Refac.pending(r)).length; if (rfw) add('warn', rfw + ' entrega(s) con refacturación a verificar (no impide publicar)');   // 15/12/2026
     const noMail = deliveryRows.filter(r => { const cc = FinancialIndex.findCC ? FinancialIndex.findCC(r.calc && r.calc.cuit, r.cliente) : null; return !(r.email || (cc && cc.email)); }).length;
     if (noMail) add('warn', noMail + ' cliente(s) sin email (no reciben avisos)');
     const level = items.some(i => i[0] === 'err') ? 'REVISAR' : items.some(i => i[0] === 'warn') ? 'LISTO CON ADVERTENCIAS' : 'LISTO';
@@ -1481,7 +1586,14 @@ const Publisher = {
       ? '<div class="revbanner" role="alert"><b>' + ready.label + '</b><strong>NO SE PUEDE PUBLICAR TODAVÍA</strong><span>' + err.length + ' punto(s) a resolver' + (bad.length ? ' · ' + bad.length + ' pedido(s) se corrigen acá mismo' : '') + '</span></div>'
       : '<div class="revbanner ok"><b>' + ready.label + '</b><span>' + (ready.level === 'LISTO' ? 'Todo listo para publicar.' : 'Se puede publicar; revisá los avisos.') + '</span></div>';
     return '<div class="ready ' + ready.level + '" id="pubReady">' + banner +
-      grp('err', 'BLOQUEA LA PUBLICACIÓN', err, this.pendingHtml(bad)) + grp('warn', 'AVISOS · NO IMPIDEN PUBLICAR', warn) + grp('ok', 'LISTO', ok) + '</div>';
+      grp('err', 'BLOQUEA LA PUBLICACIÓN', err, this.pendingHtml(bad)) + grp('warn', 'AVISOS · NO IMPIDEN PUBLICAR', warn, this.refacHtml()) + grp('ok', 'LISTO', ok) + '</div>';
+  },
+  // 15/12/2026 · REFACTURACIÓN en Revisar: informativo (verde), a verificar con el MISMO campo y botón «Guardar importe» (amarillo) o revisado (✓)
+  refacHtml() {
+    const L = this.rows().filter(r => (!r.stopType || r.stopType === 'PEDIDO') && r.calc && r.calc.refac); if (!L.length) return '';
+    return '<div class="pendpanel refacpanel" id="pubRefac">' + L.map(r => '<div class="pendrow" data-refac-pid="' + esc(r.id) + '"><div class="pendhead"><b>' + esc(r.mainOrder || '') + '</b> · ' + esc(r.cliente) + '</div>' + Refac.html(r) +
+      (Refac.pending(r) || r.refacManual && !r.refacManual.reemplazado ? '<div class="pendctl"><label>Importe de mercadería <input class="ed" data-ramt inputmode="decimal" placeholder="$" value="' + (r.refacManual ? esc(num(r.refacManual.amount)) : '') + '"></label>' +
+        '<button class="btn soft" type="button" data-rsave>GUARDAR IMPORTE</button><small>Importe de la refacturación (factura nueva). La hoja se puede publicar igual.</small></div>' : '') + '<span class="shiperr" data-rerr hidden></span></div>').join('') + '</div>';
   },
   // Actualiza la ventana EN EL LUGAR (resumen, panel, mensaje de bloqueo y PUBLICAR) sin cerrarla ni volver a detectar NOC
   refreshInPlace(m) {
@@ -1520,6 +1632,10 @@ const Publisher = {
     const ready = m.querySelector('#pubReady');
     // grupos plegables: se recuerda cuáles están abiertos (se conservan al recalcular)
     if (ready) ready.querySelectorAll('details[data-revg]').forEach(d => d.addEventListener('toggle', () => { (this._revOpen = this._revOpen || {})[d.dataset.revg] = d.open; }));
+    const rp = m.querySelector('#pubRefac');   // 15/12/2026 · refacturación: mismo guardado que «Guardar importe»; nunca bloquea
+    if (rp) rp.querySelectorAll('[data-refac-pid]').forEach(el => { const row = RouteStore.find(el.dataset.refacPid), sv = el.querySelector('[data-rsave]'); if (!row || !sv) return;
+      sv.onclick = async () => { const er = el.querySelector('[data-rerr]'); if (!setManualAmount(row, el.querySelector('[data-ramt]').value)) { er.textContent = 'Ingresá un importe válido (número mayor o igual a 0).'; er.hidden = false; return; }
+        CalculationEngine.computeAll(RouteStore.rows); RouteStore.save(); if (typeof UI !== 'undefined' && UI.renderTable) UI.renderTable(); this.refreshInPlace(m); }; });
     const panel = m.querySelector('#pubPend'); if (!panel) return;
     // se guarda, se actualiza la tabla y la ventana EN EL LUGAR (sin cerrarla): avisos, contador y PUBLICAR al instante
     const refresh = async () => { CalculationEngine.computeAll(RouteStore.rows); RouteStore.save(); if (typeof UI !== 'undefined' && UI.renderTable) UI.renderTable(); this._pendOpen = true; this.refreshInPlace(m); };
@@ -1546,7 +1662,7 @@ const Publisher = {
       if (r.monto == null || r.shipPending) return true;
       return st.blocking && st.issues.some(i => {
         if (i.level !== 'error' && i.level !== 'warn') return false;
-        if (SALDO_AUSENTE.has(i.code) || canAck(i)) return false;
+        if (SALDO_AUSENTE.has(i.code) || canAck(i) || i.code === Refac.CODE_WARN) return false;   // 15/12: la refacturación NUNCA bloquea
         return !(r.calc && r.calc.shipProv && i.code === 'ENVÍO A CONFIRMAR');
       });
     });
@@ -1648,7 +1764,7 @@ const Publisher = {
           customer_email: (r.stopType && r.stopType !== 'PEDIDO') ? null : (r.email || (cc && cc.email) || null),
           merchandise_amount: (r.stopType && r.stopType !== 'PEDIDO') ? 0 : (p.main || 0), shipping_fee: (r.stopType && r.stopType !== 'PEDIDO') ? 0 : (p.ship || 0), ship_fee_status: prov ? 'PROVISIONAL' : 'SALDO', ship_order: (r.stopType && r.stopType !== 'PEDIDO') ? null : (r.shipOrder || null), address: r.domicilio || '', ready: true }; }) };
   },
-  async open() {
+  async open(opts) {
     const b = this.bridge(); if (!b) return;
     if (RouteStore.published) { toast('Esta hoja ya está publicada (' + RouteStore.published.number + ').'); return; }
     // Configuración vigente del servidor: si estaba en contingencia, esto la recupera, aplica y recalcula antes de revisar
@@ -1706,6 +1822,10 @@ const Publisher = {
     m._ctx = { carrier, names, external, resp, vehicles }; this._pendOpen = undefined;
     this.bindPending(m);
     this.bindNoc(m, rows);
+    if (opts && opts.refac) {   // 15/12/2026 · «Revisar importe»: directo al pedido dentro de REVISAR, con el campo de importe listo
+      const el = m.querySelector('[data-refac-pid="' + opts.refac + '"]'), g = el && el.closest('details'); if (g) g.open = true;
+      if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); const i = el.querySelector('[data-ramt]'); if (i) i.focus({ preventScroll: true }); }
+    }
     const rt = m.querySelector('#pubRetry');
     if (rt) rt.onclick = async () => { rt.disabled = true; await FinancingPlans.retry(); m.remove(); this.open(); }; // vuelve a verificar plantilla y financiación
     m.querySelector('#pubGo').onclick = async ev => {
@@ -2092,7 +2212,7 @@ const RouteStore = {
 // Un importe manual válido, escrito por el operador, los resuelve. NO incluye financiación, NOC, envíos ni forma de pago.
 const SALDO_AUSENTE = new Set(['CUENTA CORRIENTE NO IDENTIFICADA', 'SALDO NO ENCONTRADO', 'SALDO NO INFORMADO — REVISAR', 'SIN COMPROBANTE EN INFORME', 'SIN COMPROBANTE / NO ENCONTRADO', 'SIN COMPROBANTE / NO FACTURADO']);
 // Avisos con su propio flujo de resolución (no se "tildan"): asociación de envío, financiación, envío a confirmar, diferencia de envío
-const NO_ACK = new Set(['ENVÍO POR ASOCIAR', 'POSIBLE FINANCIACIÓN PROPIA · REVISAR', 'ENVÍO A CONFIRMAR', 'DIFERENCIA ENTRE COSTO DE ENVÍO Y SALDO COMPROBANTE · REVISAR']);
+const NO_ACK = new Set(['VERIFICAR REFACTURACIÓN', 'ENVÍO POR ASOCIAR', 'POSIBLE FINANCIACIÓN PROPIA · REVISAR', 'ENVÍO A CONFIRMAR', 'DIFERENCIA ENTRE COSTO DE ENVÍO Y SALDO COMPROBANTE · REVISAR']);
 // Avisos que se resuelven completando el dato (no tildando)
 const FIELD_TEXTS = new Set(['Forma de pago a revisar.', 'Falta transportista.', 'Pedido manual: completá y verificá los datos.']);
 const ackKey = i => i.code + '|' + (i.text || '');
@@ -2118,6 +2238,12 @@ function setManualAmount(row, raw) {
   row.saldoRevisado = ok ? { amount: Number(v), operador_id: window.OKD_ME?.id, at: new Date().toISOString() } : null;
   if (ok) row.reviewBlocked = null;   // 10/12/2026: ningún cartel de un intento anterior
   if (ok && !had) RouteStore.log({ tipo: 'saldo revisado por importe manual', pedido: row.mainOrder, importe: Number(v) });
+  // 15/12/2026 · refacturación sin comprobante identificado: el importe queda registrado como REFACTURACIÓN INFORMADA MANUALMENTE
+  const rf = row.calc && row.calc.refac;
+  if (ok && rf && rf.state === 'VERIFICAR') {
+    row.refacManual = { amount: Number(v), operador_id: window.OKD_ME?.id || null, operador: window.OKD_ME?.full_name || null, at: new Date().toISOString(), original: rf.from || '', nota_credito: rf.noc || null, referencia: rf.ref || null, motivo: rf.why };
+    RouteStore.log({ tipo: 'refacturación informada manualmente', pedido: row.mainOrder, original: rf.from || '', importe: Number(v) });
+  } else if (!ok && row.refacManual && !row.refacManual.reemplazado) row.refacManual = null;
   Money.apply(row);
   return ok;
 }
@@ -2154,7 +2280,7 @@ function rowIssues(row) {
 }
 const STATUS_ORDER = {
   error: ['SALDO NO ENCONTRADO', 'SALDO NO INFORMADO — REVISAR', 'SIN COMPROBANTE EN INFORME', 'SIN COMPROBANTE / NO ENCONTRADO', 'SIN COMPROBANTE / NO FACTURADO', 'COMPROBANTE DIFERENTE AL VINCULADO'],
-  warn: ['ENVÍO POR ASOCIAR', 'POSIBLE FINANCIACIÓN PROPIA · REVISAR', 'DIFERENCIA ENTRE COSTO DE ENVÍO Y SALDO COMPROBANTE · REVISAR', 'ENVÍO A CONFIRMAR', 'REVISAR CRÉDITO ANTIGUO', 'RELACIÓN DE ENVÍO DUDOSA', 'ENVÍO NO ENCONTRADO', 'ESTADO ORIGINAL DEL PEDIDO PRINCIPAL: COBRADO', 'ESTADO ORIGINAL DEL PEDIDO PRINCIPAL: DEVUELTO']
+  warn: ['ENVÍO POR ASOCIAR', 'POSIBLE FINANCIACIÓN PROPIA · REVISAR', 'VERIFICAR REFACTURACIÓN', 'DIFERENCIA ENTRE COSTO DE ENVÍO Y SALDO COMPROBANTE · REVISAR', 'ENVÍO A CONFIRMAR', 'REVISAR CRÉDITO ANTIGUO', 'RELACIÓN DE ENVÍO DUDOSA', 'ENVÍO NO ENCONTRADO', 'ESTADO ORIGINAL DEL PEDIDO PRINCIPAL: COBRADO', 'ESTADO ORIGINAL DEL PEDIDO PRINCIPAL: DEVUELTO']
 };
 // Firma de las advertencias informativas que el operador confirmó al marcar como revisado
 function reviewSig(row, issues) {
@@ -2226,6 +2352,7 @@ function statusLines(row) {
   } else if (c && c.summary) out.push(c.summary);
   if (c && c.finGroup && c.finGroup.status !== 'NORMAL' && c.finGroup.status !== 'POSIBLE_FINANCIACION_REVISAR') out.unshift(c.finGroup.label + ' · ' + window.OKFinancing.partsText(c.finGroup));
   if (c && c.shipProv && c.shipProv.status === 'PENDING_CONFIRMATION') out.push('ENVÍO: ' + ars(c.shipProv.amount) + ' · A CONFIRMAR');
+  if (c && c.refac) out.push(c.refac.state === 'OK' ? 'REFACTURACIÓN DETECTADA · ' + Normalizer.shortComp(c.refac.ref) + ' · saldo ' + ars(c.refac.saldo) : row.refacManual ? '✓ REFACTURACIÓN REVISADA · importe del operario' : 'VERIFICAR REFACTURACIÓN · revisar importe');
   if (codes.includes('SALDO NO INFORMADO')) out.push('SALDO NO INFORMADO — SE TOMA IMPORTE DE FACTURA');
   if (codes.includes('CRÉDITO ANTIGUO EXCLUIDO')) out.push('NO SE TOMA SALDO A FAVOR: supera los ' + Config.get().creditMonths + ' meses');
   if (codes.includes('REVISAR CRÉDITO ANTIGUO')) out.push('REVISAR CRÉDITO ANTIGUO');
@@ -2355,10 +2482,10 @@ const Groups = {
   },
   // Importes de una entrega separados por forma de pago (y tipo de comprobante)
   parts(row) {
-    if (row.payOverride) return row.monto > 0 ? [{ method: row.payMain, amt: row.monto, tipo: Normalizer.compType(row.mainDoc) }] : [];
+    if (row.payOverride) return row.monto > 0 ? [{ method: row.payMain, amt: row.monto, tipo: Normalizer.compType(Refac.doc(row)) }] : [];
     const p = Money.net(row), t = d => Normalizer.compType(d);   // 07/12/2026: por medio de pago, los mismos importes que «Modo de pago» (con la NOC aplicada)
     if (p.total == null) return [];
-    return [{ method: row.payMain, amt: p.main, tipo: t(row.mainDoc) }, { method: row.payShip, amt: p.ship, tipo: t(row.shipDoc) || 'NDP' }].filter(x => x.amt > 0);
+    return [{ method: row.payMain, amt: p.main, tipo: t(Refac.doc(row)) }, { method: row.payShip, amt: p.ship, tipo: t(row.shipDoc) || 'NDP' }].filter(x => x.amt > 0);
   },
   // Grupos de clientes con más de una entrega
   list(rows) {
@@ -3048,7 +3175,9 @@ const UI = {
       const line = (a, b, cls) => '<div' + (cls ? ' class="' + cls + '"' : '') + '><span>' + a + '</span><span>' + b + '</span></div>';
       const M = v => v == null ? 'NO DETERMINADO' : ars(v);
       calc = '<div class="calc">' +
-        line('Saldo comprobante principal' + (row.mainDoc ? ' (' + esc(row.mainDoc) + ')' : ''), c.mainDue == null ? 'NO ENCONTRADO' : ars(c.mainDue)) +
+        (c.refac && c.refac.state === 'OK' ? line('Comprobante original' + (c.refac.from ? ' (' + esc(c.refac.from) + ')' : ''), '$ 0,00 · refacturado') +
+          line('Saldo del nuevo comprobante (' + esc(c.refac.ref) + ')', ars(c.mainDue)) :
+        line('Saldo comprobante principal' + (row.mainDoc ? ' (' + esc(row.mainDoc) + ')' : ''), c.mainDue == null ? 'NO ENCONTRADO' : ars(c.mainDue))) +
         (row.hasShip ? line('Saldo NDP de envío' + (row.shipDoc ? ' (' + esc(row.shipDoc) + ')' : ''), c.shipDue == null ? 'NO ENCONTRADO' : ars(c.shipDue)) : '') +
         (c.target != null ? line('Total comprobantes', ars(c.target), 't') : '') +
         line('Saldo cuenta corriente contable', c.cc == null ? 'NO ENCONTRADO' : ars(c.cc)) +
@@ -3082,8 +3211,9 @@ const UI = {
     const pend = c && c.oldPending && c.oldPending.length ? (c.movements || []).filter(m => m.cat === 'old' && !m.decision) : [];
     const sum = '<div class="dsum">' +
       // 10/12/2026: el importe se corrige ACÁ MISMO (nunca se toma del informe de Pedidos; vacío ≠ $0)
-      (st.issues.some(i => SALDO_AUSENTE.has(i.code)) || (row.monto == null && row.stopType !== 'TAREA' && row.stopType !== 'UBICACION_INTERNA') || manualSaldoOk(row) ? '<div class="wide dfix"><b>' + (manualSaldoOk(row) ? 'Importe guardado por Despacho' : 'Revisá el importe a cobrar') + '</b>' +
-        esc(faltaFacturaTxt(row) || 'El informe no permite verificar el saldo.') + ' <label>Importe de mercadería <input class="ed" data-damt inputmode="decimal" placeholder="$" value="' + (manualSaldoOk(row) ? esc(num(row.montoMercaderiaManual)) : '') + '"></label> ' +
+      (Refac.html(row) ? '<div class="wide">' + Refac.html(row, { go: true }) + '</div>' : '') +
+      (st.issues.some(i => SALDO_AUSENTE.has(i.code)) || Refac.pending(row) || (row.monto == null && row.stopType !== 'TAREA' && row.stopType !== 'UBICACION_INTERNA') || manualSaldoOk(row) ? '<div class="wide dfix"><b>' + (manualSaldoOk(row) ? 'Importe guardado por Despacho' : 'Revisá el importe a cobrar') + '</b>' +
+        esc(faltaFacturaTxt(row) || (Refac.pending(row) ? 'Ingresá el importe de la refacturación.' : 'El informe no permite verificar el saldo.')) + ' <label>Importe de mercadería <input class="ed" data-damt inputmode="decimal" placeholder="$" value="' + (manualSaldoOk(row) ? esc(num(row.montoMercaderiaManual)) : '') + '"></label> ' +
         '<button class="btn soft" type="button" data-act="dsave">GUARDAR IMPORTE</button><small> Al guardarlo, la revisión de saldo queda hecha.</small><span class="shiperr" data-derr hidden></span></div>' : '') +
       '<div><span>Mercadería</span><b>' + (p.main == null ? '—' : ars(p.main)) + '</b></div>' +
       (row.hasShip ? '<div><span>Envío</span><b>' + (p.ship == null ? '—' : ars(p.ship)) + '</b></div>' : '') +
@@ -3493,8 +3623,8 @@ const ExportModel = {
         ? [L(r.mainOrder || '—', 'MERCADERÍA:', 'main'), L(r.shipOrder || '—', 'ENVÍO:', 'ship')]
         : [L(r.mainOrder)]);
       cells.push(r.hasShip
-        ? [L(Normalizer.shortComp(r.mainDoc) || '—', 'PRINCIPAL:', 'main'), L(Normalizer.shortComp(r.shipDoc) || '—', 'ENVÍO:', 'ship')]
-        : [L(Normalizer.shortComp(r.mainDoc))]);
+        ? [L(Normalizer.shortComp(Refac.doc(r)) || '—', 'PRINCIPAL:', 'main'), L(Normalizer.shortComp(r.shipDoc) || '—', 'ENVÍO:', 'ship')]
+        : [L(Normalizer.shortComp(Refac.doc(r)))]);
       cells.push([L(r.cliente)]); cells.push([L(r.domicilio)]); cells.push([L(r.localidad)]);
       cells.push([L(r.monto == null ? 'REVISAR' : ars(r.monto), '', r.monto == null ? 'err' : 'money')]);
       const pago = Txt.pagoLines(r).map(l => L(l.value, l.label, l.kind));
@@ -3992,6 +4122,8 @@ const PdfExporter = {
   if (RouteStore.rows.some(r => r.reviewLegacy)) { RouteStore.rows.forEach(r => { if (r.reviewLegacy) r.reviewLegacySeen = true; }); }
   if (legacyReviews) { RouteStore.flush(); toast(legacyReviews + ' marca(s) de revisado de una versión anterior se quitaron: volvé a verificarlas.', 6000); }
   else if (RouteStore.rows.some(r => r.reviewLegacySeen)) RouteStore.save();
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-refacgo]'); if (!b) return;   // 15/12/2026 · refacturación → REVISAR
+    e.preventDefault(); const id = b.dataset.refacgo; ShipConfirm.guard('publish', () => Publisher.open({ refac: id })); });
   window.OKD = { RouteStore, OrderIndex, FinancialIndex, CalculationEngine, ShippingMatcher, Config, Txt, rowStatus };
 })();
 

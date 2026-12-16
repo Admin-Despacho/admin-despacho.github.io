@@ -102,6 +102,16 @@ var ExcelImporterCore = (function () {
     if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(v);
     return String(v).trim();
   }
+  // 15/12/2026 · «REFACTURACION FAC [A] 0099-00001234» en las observaciones del pedido (= Refac.parse del Constructor)
+  function refacRefs(text) {
+    var t = String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(), out = [], m;
+    var re = /REFACTURACION\s*[:\-–.]?\s*FAC(?:TURA)?\s*[\[\(]?\s*([ABCEM])\s*[\]\)]?\s*(?:N[°ºO.]?\s*)?(\d{1,5})\s*-\s*(\d{1,9})(?!\d)/g;
+    while ((m = re.exec(t))) {
+      var c = 'FAC [' + m[1] + '] ' + (m[2].replace(/^0+/, '') || '0').padStart(4, '0') + '-' + (m[3].replace(/^0+/, '') || '0').padStart(8, '0');
+      if (out.indexOf(c) < 0) out.push(c);
+    }
+    return out;
+  }
   function orderId(v) {
     if (v == null || v === '') return '';
     if (typeof v === 'number') return String(Math.round(v));
@@ -180,6 +190,7 @@ var ExcelImporterCore = (function () {
         o.total = Math.round(o.total * 100) / 100;
         o.isShipping = o.lines > 0 && o.shipLines === o.lines;
         o.factura = o.facturas[0] || '';
+        o.refac = refacRefs(o.obsPedido + ' ' + o.obs);
         records.push(o);
       });
     } else if (kind === 'sc') {
