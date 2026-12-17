@@ -36,6 +36,7 @@ async def main():
                 # El contexto es nuevo. login realiza la primera navegación y espera a que termine.
                 an = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True); q = await an.new_page()
                 # ---- CO-01 Comercial (Android): buscar → elegir → CUIT y KPI automáticos → enviar ----
+                # 16/12: el Comercial suma las pestañas «Cuotas a cobrar» y «Comportamiento de pago» (funcionalidad nueva, no una regresión)
                 # V5 (N-V4-03): el KPI arranca DESHABILITADO; este circuito verifica el CÁLCULO, así que el Administrador lo ACTIVA por el camino real y auditado
                 await dp.login(pg, 'admin@okdespacho.demo'); await pg.wait_for_timeout(1200)
                 await pg.evaluate('async()=>{await window.OKD_ONLINE.api.comSetKpiMode("PROVISORIO", "Prueba local: activación AUTORIZADA (simulada) por Dirección General")}')
@@ -52,7 +53,7 @@ async def main():
                 await q.click('#cSend'); await q.wait_for_timeout(1500)
                 mine = await q.evaluate('()=>[...document.querySelectorAll(".requests [data-select]")].map(b=>b.innerText.replace(/\\s+/g," "))')
                 res('CO-01 COMERCIAL (Android): entra DIRECTO a Autorizaciones; «TECNO» sugiere clientes (el CUIT duplicado NO seleccionable); al elegir, CUIT y KPI AUTOMÁTICOS con la base NUEVA y el diseño aprobado (provisorio: «Venta sugerida» del mes anterior; con las cargas de muestra, cobertura parcial; ya no el promedio de compras); cronograma de 4 cuotas; ENVIAR → pendiente para Wilfredo; sin desplazamiento horizontal',
-                    tabs == ['comercial', 'historial', 'preaprob'] and any('TECNOCASA' in s['t'] and s['dis'] and 'EN REVISIÓN' in s['t'] for s in sug) and cuit == '30500010912' and 'KPI ORIENTATIVO ·' in kpi.upper() and 'VENTA SUGERIDA' in kpi.upper() and ('Cobertura parcial' in kpi or 'Sin financiación identificada' in kpi) and 'Compras netas' not in kpi
+                    tabs == ['comercial', 'historial', 'preaprob', 'cuotas', 'pagos'] and any('TECNOCASA' in s['t'] and s['dis'] and 'EN REVISIÓN' in s['t'] for s in sug) and cuit == '30500010912' and 'KPI ORIENTATIVO ·' in kpi.upper() and 'VENTA SUGERIDA' in kpi.upper() and ('Cobertura parcial' in kpi or 'Sin financiación identificada' in kpi) and 'Compras netas' not in kpi
                     and 'RECOMENDACIÓN PROVISORIA' in kpi and sched == 4 and ov1 <= 0 and mine and 'Pendiente de aprobación' in mine[0] and '26764' in mine[0], {'tabs': tabs, 'cuit': cuit, 'kpi': kpi[:200], 'mis': mine[:1]})
                 await q.fill('#cSearch', 'ZZZZZZ'); await q.wait_for_timeout(900); nf = await q.evaluate('()=>document.getElementById("cSugg").innerText')
                 await q.fill('#cSearch', 'TECNOLOGIA'); await q.wait_for_timeout(200); await q.fill('#cAmount', '1000'); await q.fill('#cFirst', await q.evaluate(AR_PLUS, 7)); await q.click('#cSend');   # calendario válido: el ÚNICO motivo de rechazo es el cliente sin elegir await q.wait_for_timeout(600)

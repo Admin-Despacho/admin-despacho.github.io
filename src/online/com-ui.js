@@ -1,9 +1,11 @@
 import { usdLabel, parseRate } from './com-usd.js';
+import { vCuotas, vPagos } from './com-cuotas.js';   // 16/12: cuotas a cobrar + comportamiento de pago
 // AUTORIZACIONES COMERCIALES · pantallas con el DISEÑO APROBADO (HTML de referencia). Liviano para celular: sin librerías,
 // búsqueda en el servidor, sin descargar el padrón ni archivos financieros. El servidor valida TODO (permisos, términos, decisiones).
 import '../styles/com.css';
 import { computeSchedule, arDate, FREQ, FREQ_PLURAL, dmyFull, addDays as calAddDays } from './com-schedule.js';
 import { renderMailPanel, wireMailPanel } from './com-mail-panel.js';
+import { hoursPanel, wireHours, quotaPanel, wireQuota, quotaBox } from './com-horcupo.js';
 import { parseValores, ORIGEN as PA_ORIGEN, ESTADO as PA_ESTADO, MOTIVO as PA_MOT, simular, soloDigitos } from './echeq-preaprob.js';
 import { requestNumber, detailView, scheduleTable, moneyAR, pill as azPill, signature, startWaitTicker, pendingSince, fmtElapsed, hora as azHora, revSince, fechaHora as azFechaHora } from './com-detail.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -215,6 +217,8 @@ async function mount(api, me, host) {
   const tabs = [cfg.can_request && ['comercial', '✎ Nueva solicitud'], cfg.can_approve ? ['gerencia', '✓ Aprobaciones'] : (cfg.can_review || (cfg.can_view_all && revOn())) && ['gerencia', '✓ Revisión comercial'], cfg.can_track && ['despacho', '◎ Seguimiento'],
     (cfg.can_request || cfg.can_approve || cfg.is_admin || cfg.can_view_all) && ['historial', '▤ Historial'],
     (cfg.can_request || cfg.can_track || cfg.is_admin) && ['preaprob', '◈ Pre-aprobaciones'],   // E-CHEQ: consulta SOLO al abrirla o buscar (sin actualización automática)
+    (cfg.can_request || cfg.is_admin || cfg.can_view_all) && ['cuotas', '$ Cuotas a cobrar'],   // 16/12: consulta SOLO al abrirla (sin actualización automática propia)
+    (cfg.can_request || cfg.is_admin || cfg.can_view_all) && ['pagos', '▦ Comportamiento de pago'],
     cfg.is_admin && ['general', '⚙ Panel General'], (cfg.is_admin || cfg.can_view_all) && ['informes', '▥ Informes']].filter(Boolean);
   const st = { tab: (new URLSearchParams((location.hash.split('?')[1] || '')).get('v')) || tabs[0][0], sel: null, client: null, kpi: null, type: 'FINANCIACION', search: '', open: false, invFilter: 'PENDIENTE' };
   if (!tabs.some(t => t[0] === st.tab)) st.tab = tabs[0][0];
@@ -327,6 +331,11 @@ async function mount(api, me, host) {
       if (st.tab === 'general') return await vGeneral(m, viewSeq);
       if (st.tab === 'informes') return await vInformes(m, viewSeq);
       if (st.tab === 'preaprob') return await vPre(m, viewSeq);
+      if (st.tab === 'cuotas' || st.tab === 'pagos') {   // 16/12: cuotas a cobrar / comportamiento de pago (módulo aparte)
+        const cctx = { api, me, cfg, toast, state: st, modal: () => $('#comModal'), dead: () => disposed || st.locked || st.viewSeq !== viewSeq,
+          fail: e => { if (isForbidden(e)) lockOut(); else if (!disposed) m.innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; } };
+        return await (st.tab === 'cuotas' ? vCuotas : vPagos)(m, cctx);
+      }
     } catch (e) { if (isForbidden(e)) { lockOut(); return; } if (!disposed && st.viewSeq === viewSeq) m.innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; }
   }
   // Recientes del Comercial: lista + detalle. Elegir una solicitud o recibir un cambio del servidor redibuja SOLO este bloque (el formulario no se toca)
@@ -370,6 +379,7 @@ async function mount(api, me, host) {
       '<div class="fg"><label class="field spanall"><span>CLIENTE (nombre, razón social o CUIT)</span><input class="input" id="cSearch" autocomplete="off" placeholder="Ej.: TECNO o 30-50001091-2" value="' + esc(st.client ? st.client.razon_social : st.search) + '"><div id="cSugg"></div></label>' +
       '<label class="field"><span>CUIT O DNI DEL CLIENTE</span><input class="input" readonly id="cCuit" value="' + esc(st.client ? docLabel(st.client) : '') + '"></label>' +
       '<label class="field"><span>NÚMERO DE PEDIDO / REFERENCIA</span><input class="input" id="cOrder" placeholder="Ej.: 26940" maxlength="60"></label>' +
+      (st.type === 'FINANCIACION' ? '<div id="cQuota" class="spanall" aria-live="polite"></div>' : '') +
       (st.type === 'FINANCIACION' ? '<div id="cKpi" class="spanall">' + (st.client ? kpiBox(st.kpi, 0) : '<p class="micro">Elegí un cliente para ver su KPI orientativo.</p>') + '</div>' : '') +
       (st.type === 'ECHEQ' ? '<div id="cPre" class="spanall" aria-live="polite">' + (st.client ? '<p class="micro">Consultando pre-aprobación…</p>' : '<p class="micro">Elegí un cliente para ver si tiene pre-aprobación de E-CHEQ vigente.</p>') + '</div>' : '') +
       '<div class="field"><span>' + (a && a.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL') + '</span><div class="input" style="background:var(--soft)">' + esc(a ? (a.channel === 'CARTERA' ? 'Cartera · ' + (a.cartera_label || '') : a.branch === 'SAN_JUAN' ? 'San Juan' : 'Montecaseros') : '—') + '</div></div>' +
@@ -390,7 +400,10 @@ async function mount(api, me, host) {
     const sendState = () => { const b = $('#cSend'); if (!b || !a) return; const blk = st.type === 'FINANCIACION' && !(cal && cal.ok); b.disabled = blk; b.title = blk && cal ? cal.error.message : ''; };
     const calUpd = $('#cSched') ? calWire('c', arDate(), amountOf, c => { cal = c; sendState(); }) : null;
     const drawKpi = () => { const kb = $('#cKpi'); if (kb && st.client) kb.innerHTML = kpiBox(st.kpi, amountOf()); };
-    const sched = () => { if ($('#usdLive')) $('#usdLive').textContent = usdLabel(amountOf(),cfg.settings.usd_ars); if (calUpd) calUpd(); const kb = $('#cKpi'); if (kb && st.client && !kpiRango(kb, amountOf())) drawKpi(); sendState(); };   // al escribir el monto: solo barra y texto, sin otra consulta
+    // 15/12: cupo de financiación propia (beta) · UNA consulta al abrir el formulario; al escribir el importe solo se redibuja
+    const drawQuota = () => { const qb = $('#cQuota'); if (qb) qb.innerHTML = quotaBox(st.quota, amountOf(), { compact: true }); };
+    if (st.type === 'FINANCIACION' && api.comFinQuotaStatus) api.comFinQuotaStatus().then(q => { if (disposed || seq !== st.viewSeq) return; st.quota = q; drawQuota(); }).catch(e => { if (isForbidden(e)) { lockOut(); return; } if (disposed || seq !== st.viewSeq) return; st.quota = { error: true }; drawQuota(); });   // sin respuesta: se avisa y se puede continuar
+    const sched = () => { if ($('#usdLive')) $('#usdLive').textContent = usdLabel(amountOf(),cfg.settings.usd_ars); if (calUpd) calUpd(); drawQuota(); const kb = $('#cKpi'); if (kb && st.client && !kpiRango(kb, amountOf())) drawKpi(); sendState(); };   // al escribir el monto: solo barra y texto, sin otra consulta
     if ($('#cAmount')) $('#cAmount').oninput = sched; drawKpi(); sched();
     // actualización de la app con el formulario abierto: mientras haya datos escritos y sin enviar, la recarga se POSTERGA (main.js · busy)
     { const card = $('#cSend') && $('#cSend').closest('section'), dirty = () => ['#cSearch', '#cOrder', '#cAmount', '#cNotes', '#cFirst'].some(k => $(k) && $(k).value.trim());
@@ -694,7 +707,13 @@ async function mount(api, me, host) {
           calForm('d', { k: t.installments, freq: t.frequency || (t.installments > 1 ? 'SEMANAL' : ''), first: t.first_due || (t.schedule && t.schedule[0] && t.schedule[0].due), base: arDate(r.created_at) })
           : '<label class="field"><span>VENCIMIENTO</span><input class="input" type="date" id="dDue" value="' + esc(t.due_date) + '" min="' + base + '" max="' + addDays(base, s.cheq_max_days) + '"></label>') + '</div>' : '<p>' + money(t.amount) + ' · ' + terms(r.kind, t) + '</p>') +
       (dec !== 'APROBAR' ? '<label class="field"><span>MOTIVO (obligatorio)</span><textarea class="input" id="dReason" rows="2" maxlength="400"></textarea></label>' : '') +
+      (r.kind === 'FINANCIACION' && /^APROBAR/.test(dec) ? '<div id="dQuota" aria-live="polite"></div><label class="field" id="dQuotaW" hidden><span>MOTIVO PARA APROBAR POR ENCIMA DEL CUPO (obligatorio)</span><input class="input" id="dQuotaReason" maxlength="200" placeholder="Ej.: cliente estratégico, autorizado por Dirección"></label>' : '') +
       '<button class="btn primary wfull" type="button" id="dGo">Confirmar decisión</button></div></div>';
+    // 15/12: cupo de financiación propia (beta) · UNA consulta al abrir; solo informa (nunca bloquea): por encima del disponible se pide el motivo
+    let dq = null; const dAmtNow = () => change && $('#dAmount') ? Number(String($('#dAmount').value).replace(/\D/g, '')) || 0 : Number(t.amount) || 0;
+    const dQuotaDraw = () => { const b = $('#dQuota'); if (!b) return; b.innerHTML = quotaBox(dq, dAmtNow(), { approver: true, compact: true }); const ex = !!(dq && dq.loaded && dAmtNow() > Math.max(0, dq.available_raw != null ? Number(dq.available_raw) : Number(dq.available))); $('#dQuotaW').hidden = !ex; };
+    if ($('#dQuota') && api.comFinQuotaStatus) api.comFinQuotaStatus().then(q => { dq = q; dQuotaDraw(); }).catch(() => { dq = { error: true }; dQuotaDraw(); });   // sin respuesta: se puede decidir igual
+    if ($('#dQuota') && $('#dAmount')) $('#dAmount').addEventListener('input', dQuotaDraw);
     $('[data-close]').onclick = () => { $('#comModal').innerHTML = ''; tick(); };   // al cerrar se aplica lo que quedó pendiente
     if (change && r.kind === 'FINANCIACION') {   // el aprobador edita el MISMO calendario; límite desde la creación ORIGINAL (fecha argentina)
       const dAmt = () => Number(String($('#dAmount').value).replace(/\D/g, '')) || 0;
@@ -705,8 +724,11 @@ async function mount(api, me, host) {
       if ($('#comModal [data-dec-stale]')) { toast('La solicitud cambió en el servidor. Cerrá esta ventana.', true); return; }
       const dk = $('#dInst') ? Number($('#dInst').value) : 0;
       const nt = change ? (r.kind === 'FINANCIACION' ? { amount: Number(String($('#dAmount').value).replace(/\D/g, '')), installments: dk, first_due: $('#dFirst').value, ...(dk > 1 ? { frequency: $('#dFreq').value } : {}) } : { amount: Number(String($('#dAmount').value).replace(/\D/g, '')), due_date: $('#dDue').value, issuer_name: t.issuer_is_client ? '' : t.issuer_name, issuer_cuit: t.issuer_is_client ? '' : t.issuer_cuit }) : null;
+      const qw = $('#dQuotaW'), qr = qw && !qw.hidden ? $('#dQuotaReason').value.trim() : '';
+      if (qw && !qw.hidden && qr.length < 5) { toast('Excede el cupo de financiación propia: indicá el motivo para aprobar igual.', true); $('#dQuotaReason').focus(); return; }
+      const reason = [$('#dReason') ? $('#dReason').value.trim() : '', qr ? 'Excede cupo: ' + qr : ''].filter(Boolean).join(' · ') || null;
       $('#dGo').disabled = true;
-      try { await api.comDecide(r.id, r.version, dec, nt, $('#dReason') ? $('#dReason').value.trim() : null); $('#comModal').innerHTML = ''; toast('Decisión registrada.'); render(); }
+      try { await api.comDecide(r.id, r.version, dec, nt, reason); $('#comModal').innerHTML = ''; toast('Decisión registrada.'); render(); }
       catch (e) { if (isForbidden(e)) { lockOut(); return; } toast(errMsg(e), true); if ($('#dGo')) $('#dGo').disabled = !!$('#comModal [data-dec-stale]'); if (/CONFLICT/.test(String(e.message))) { $('#comModal').innerHTML = ''; render(); } }
     };
   }
@@ -855,6 +877,8 @@ async function mount(api, me, host) {
     if (disposed || st.locked || st.tab !== 'general' || viewSeq !== st.viewSeq) return;
     const mailSettings = api.comMailSettings ? await api.comMailSettings().catch(e => { if (isForbidden(e)) throw e; return null; }) : null;
     const rv = cfg.review && api.comReviewConfig ? await api.comReviewConfig().catch(e => { if (isForbidden(e)) throw e; return null; }) : null;   // 15/12: solo al abrir el Panel
+    // 15/12: horarios de aprobadores y cupo de financiación propia (beta); si el servidor todavía no los tiene, el panel no se muestra
+    const [hrs, quo] = await Promise.all([api.comHoursList ? api.comHoursList().catch(e => { if (isForbidden(e)) throw e; return null; }) : null, api.comFinQuotaStatus ? api.comFinQuotaStatus().catch(e => { if (isForbidden(e)) throw e; return null; }) : null]);
     if (disposed || st.locked || st.tab !== 'general' || viewSeq !== st.viewSeq) return;
     const alI = (al && al.initial_user) || '', alE = new Set((al && al.escalation_users) || []);   // B-AL-03: lo GUARDADO se muestra seleccionado
     const opts = sel => '<option value="">— sin asignar —</option>' + ap.map(u => '<option value="' + esc(u.id) + '"' + (u.id === sel ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('');
@@ -868,6 +892,7 @@ async function mount(api, me, host) {
       '<button class="btn primary" type="button" id="sSave">Guardar parámetros</button></section>' +
       '<section class="card"><div class="sectionhead"><h2>Aprobadores por canal</h2></div>' + Object.keys(CH).map(k => '<label class="field"><span>' + CH[k] + '</span><select data-route="' + k + '">' + opts((c.routing.find(x => x.channel_key === k) || {}).approver_user_id) + '</select></label>').join('') +
       '<p class="micro">Los Administradores Generales activos pueden resolver también las pendientes de cualquier aprobador (suplencia registrada).</p></section></div>' +
+      hoursPanel(hrs) + quotaPanel(quo) +
       '<section class="card" style="margin-top:14px"><div class="sectionhead"><h2>Usuarios Comerciales · sucursal o cartera</h2></div><div class="tablewrap"><table class="tbl"><thead><tr><th>Usuario</th><th>Canal</th><th>Sucursal / cartera</th><th></th></tr></thead><tbody>' +
       (c.assignments || []).map(u => '<tr data-u="' + esc(u.user_id) + '"><td>' + esc(u.name) + '</td><td><select data-ch><option value="SUCURSAL"' + (u.channel === 'SUCURSAL' ? ' selected' : '') + '>Sucursal</option><option value="CARTERA"' + (u.channel === 'CARTERA' ? ' selected' : '') + '>Cartera</option></select></td>' +
         '<td><select data-br><option value="MONTECASEROS"' + (u.branch === 'MONTECASEROS' ? ' selected' : '') + '>Montecaseros</option><option value="SAN_JUAN"' + (u.branch === 'SAN_JUAN' ? ' selected' : '') + '>San Juan</option></select> <input class="input" data-ca placeholder="Cartera (p. ej. Hernán)" value="' + esc(u.cartera_label || '') + '"></td><td><button class="btn outline" type="button" data-asg>Guardar</button></td></tr>').join('') +
@@ -907,6 +932,7 @@ async function mount(api, me, host) {
       try{await api.comSetUsd(rate);toast('Cotización guardada');await vGeneral(m)}catch(err){toast(errMsg(err),true)}finally{b.disabled=false}
     };
     if (rv) wireRevPanel(rv, () => vGeneral(m));
+    wireHours(host, api, toast, errMsg, () => vGeneral(m)); wireQuota(host, api, toast, errMsg, () => vGeneral(m), quo && quo.month);
     $('#sSave').onclick = async () => { try { cfg.settings = await api.comSetSettings({ kpi_months: Number($('#sMonths').value), floor_pct: Number($('#sFloor').value), ceiling_pct: Number($('#sCeil').value), kpi_partial_rule: $('#sRule').value, kpi_source_verified: $('#sVerified').checked }); toast('Parámetros guardados.'); } catch (e) { toast(errMsg(e), true); } };
     host.querySelectorAll('[data-route]').forEach(sel => sel.onchange = async () => { try { await api.comSetRouting(sel.dataset.route, sel.value || null); toast('Aprobador actualizado.'); } catch (e) { toast(errMsg(e), true); render(); } });
     host.querySelectorAll('[data-asg]').forEach(b => b.onclick = async () => { const tr = b.closest('tr'); try { await api.comSetAssignment(tr.dataset.u, tr.querySelector('[data-ch]').value, tr.querySelector('[data-br]').value, tr.querySelector('[data-ca]').value); toast('Asignación guardada.'); } catch (e) { toast(errMsg(e), true); } });

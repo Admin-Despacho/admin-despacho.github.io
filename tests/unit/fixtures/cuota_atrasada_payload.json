@@ -1,0 +1,77 @@
+{
+ "event": {
+  "at": "2026-12-16T18:06:25.495819-03:00",
+  "id": 15,
+  "seq": 4,
+  "kind": "CUOTA_ATRASADA",
+  "actor": "Sistema (Cuotas a cobrar)",
+  "reason": "Cuota 1/3 vencida el 08/12/2026 con 8 días de atraso y sin recibo de cobro.",
+  "substitute": false,
+  "terms_after": {
+   "de": 3,
+   "cuota": 1,
+   "vence": "2026-12-08",
+   "toques": 1,
+   "cobrado": 0,
+   "importe": 100000,
+   "comercial": "Comercial QA — Comercial",
+   "pendiente": 100000,
+   "prometido": null,
+   "prorrogas": 0,
+   "dias_atraso": 8
+  },
+  "by_requester": false,
+  "terms_before": null
+ },
+ "request": {
+  "id": "bde026ae-8878-4cbd-be66-4bb1ea0544f7",
+  "kind": "FINANCIACION",
+  "notes": "obs QA",
+  "branch": "MONTECASEROS",
+  "number": "AUT-000002",
+  "channel": "SUCURSAL",
+  "approver": "Titular QA",
+  "order_ref": "PED-CQ-2",
+  "requester": "Comercial QA — Comercial",
+  "created_at": "2026-12-16T18:06:25.382405-03:00",
+  "client_cuit": "30000020008",
+  "client_name": "CLIENTE CUOTAS UNO QA",
+  "cartera_label": null,
+  "original_terms": {
+   "days": 15,
+   "amount": 300000,
+   "last_due": "2026-12-31",
+   "max_days": 30,
+   "schedule": [
+    {
+     "n": 1,
+     "due": "2026-12-17",
+     "amount": 100000
+    },
+    {
+     "n": 2,
+     "due": "2026-12-24",
+     "amount": 100000
+    },
+    {
+     "n": 3,
+     "due": "2026-12-31",
+     "amount": 100000
+    }
+   ],
+   "first_due": "2026-12-17",
+   "frequency": "SEMANAL",
+   "limit_date": "2027-01-15",
+   "installments": 3
+  }
+ },
+ "version": 2,
+ "distribution": {
+  "cc": [],
+  "to": [
+   "franco@qa.invalid",
+   "gabriela@qa.invalid"
+  ]
+ },
+ "previous_proposal": null
+}

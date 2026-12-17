@@ -39,6 +39,9 @@ export const STATES = {
     intro: 'Administración tomó la solicitud antes de la revisión comercial. Tiene que evaluarla y autorizarla. Todavía NO está aprobada.' },
   REVISION_OMITIDA: { label: 'PENDIENTE DE ADMINISTRACIÓN', banner: 'NUEVA SOLICITUD COMERCIAL', fg: '#925400', bg: '#fff2d9', box: '#925400', pending: true,
     intro: 'La revisión comercial se omitió y la solicitud pasó directamente a Administración, que tiene que evaluarla y autorizarla. Todavía NO está aprobada.' },
+  // 16/12/2026 · CUOTAS A COBRAR: cuota de una financiación APROBADA con N días de atraso y sin recibo (a los Administradores)
+  CUOTA_ATRASADA: { label: 'CUOTA VENCIDA SIN COBRAR', banner: 'CUOTA DE FINANCIACIÓN PROPIA SIN COBRAR', fg: '#b42318', bg: '#fce8e8', box: '#702420',
+    intro: 'Una cuota de una financiación propia aprobada sigue vencida y el comercial todavía no cargó el recibo de cobro.' },
 };
 // envío de una NUEVA solicitud que primero va a la revisión comercial (etapa 1)
 const ENVIADA_REVISION = { ...STATES.ENVIADA, label: 'PENDIENTE DE REVISIÓN COMERCIAL', banner: 'NUEVA SOLICITUD COMERCIAL · REVISIÓN COMERCIAL',
@@ -166,6 +169,7 @@ export function buildModel(payload) {
     REVISION_APROBADA: 'La revisión comercial NO autoriza la entrega: falta la decisión de Administración.', REVISION_INTERVENIDA: 'La solicitud todavía no está aprobada.',
     REVISION_OMITIDA: 'La solicitud todavía no está aprobada.' }[e.kind] || (e.kind === 'ENVIADA' && etapa === 'REVISION_COMERCIAL' ? 'La solicitud todavía no está aprobada.' : undefined);
   const rid = /^[0-9a-f-]{36}$/i.test(String(q.id || '')) ? String(q.id) : '';
+  if (e.kind === 'CUOTA_ATRASADA') return cuotaModel(payload, st, kind, orig, data, client);
   const url = APP_URL + '#/autorizaciones?v=historial' + (rid ? '&solicitud=' + encodeURIComponent(rid) : '');
   const nueva = e.kind === 'ENVIADA' || ['REVISION_APROBADA', 'REVISION_INTERVENIDA', 'REVISION_OMITIDA'].includes(e.kind);   // para Administración es una solicitud NUEVA
   const subject = oneLine((e.kind === 'ENVIADA' ? (etapa === 'REVISION_COMERCIAL' ? 'NUEVA SOLICITUD COMERCIAL · REVISIÓN COMERCIAL' : 'NUEVA SOLICITUD COMERCIAL') : nueva ? 'NUEVA SOLICITUD COMERCIAL' : 'Solicitud comercial ' + st.label) + ' | ' + oneLine(q.number) + ' | ' + client).slice(0, 200);
@@ -174,6 +178,22 @@ export function buildModel(payload) {
   const revBlock = nueva && e.kind !== 'ENVIADA';   // pase a Administración: se informa la revisión comercial (quién, cuándo y su observación)
   return { st, e, q, kind, orig, data, cmp, subtitle, isNew: nueva, revBlock, corrected: !!payload.corregida, review: payload.review && typeof payload.review === 'object' ? payload.review : null, reasonTitle, reason: has(e.reason) ? String(e.reason) : null, resolution, closing, url, subject,
     showOrigCalendar: kind === 'FINANCIACION' && sched(orig).length > 0, notes: has(q.notes) ? String(q.notes) : null };
+}
+// correo de CUOTA CON ATRASO: datos de la autorización + estado de la cuota (todo de la foto del evento: nada se recalcula)
+function cuotaModel(payload, st, kind, orig, data, client) {
+  const e = payload.event, q = payload.request, c = e.terms_after || {}, dias = has(c.dias_atraso) ? Number(c.dias_atraso) : null;
+  const cuota = has(c.cuota) ? c.cuota + (has(c.de) ? '/' + c.de : '') : NR;
+  const resolution = [
+    ['Estado', st.label, st.fg], ['Cuota', cuota], ['Vencimiento', day(c.vence)], ['Días de atraso', has(dias) ? String(dias) : NR],
+    ['Importe de la cuota', money(c.importe)], has(c.cobrado) && Number(c.cobrado) > 0 ? ['Cobrado (pago parcial)', money(c.cobrado)] : null, ['Saldo pendiente', money(c.pendiente)],
+    ['Prórrogas pedidas', has(c.prorrogas) ? String(c.prorrogas) + (has(c.prometido) ? ' · la última hasta el ' + day(c.prometido) : '') : NR],
+    ['Alarmas al comercial', has(c.toques) ? String(c.toques) : NR], ['Comercial responsable', person(c.comercial)], ['Fecha y hora del aviso', stamp(e.at)],
+  ].filter(Boolean);
+  return { st, e, q, kind, orig, data, cmp: null, subtitle: 'Cuota ' + cuota + ' · ' + oneLine(q.number) + (has(dias) ? ' · ' + dias + ' días de atraso' : ''), isNew: false, revBlock: false, corrected: false,
+    review: null, reasonTitle: 'DETALLE', reason: has(e.reason) ? String(e.reason) : null, resolution, sectionTitle: 'Estado de la cuota',
+    closing: 'La cuota sigue sin recibo de cobro. La alarma del comercial sigue sonando hasta que lo cargue o informe una prórroga. Este aviso se envía una sola vez por cuota.',
+    url: APP_URL + '#/autorizaciones?v=cuotas', subject: oneLine('CUOTA VENCIDA SIN COBRAR' + (has(dias) ? ' · ' + dias + ' DÍAS DE ATRASO' : '') + ' | ' + oneLine(q.number) + ' | ' + client).slice(0, 200),
+    showOrigCalendar: false, notes: has(q.notes) ? String(q.notes) : null };
 }
 
 export function renderDecisionMail(payload, { sampleBanner = '' } = {}) {
@@ -197,7 +217,7 @@ export function renderDecisionMail(payload, { sampleBanner = '' } = {}) {
     (m.corrected ? softBox('Condiciones corregidas en la revisión comercial', 'Los datos de este correo son los VIGENTES: el comercial corrigió la solicitud a pedido de la revisión comercial.') : '') +
     (m.isNew ? (m.revBlock ? '<h2 style="font-size:19px;margin-top:26px;border-bottom:1px solid ' + LINE + ';padding-bottom:10px">Revisión comercial</h2>' + kv(m.resolution) +
       (m.reason ? box(m.reasonTitle, multi(m.reason), st) : '') : '') + box('PENDIENTE DE APROBACIÓN', 'Esta solicitud todavía no se encuentra autorizada.', st) + '<div style="height:16px;line-height:16px">&nbsp;</div>' :
-    '<h2 style="font-size:19px;margin-top:26px;border-bottom:1px solid ' + LINE + ';padding-bottom:10px">Resolución administrativa</h2>' + kv(m.resolution) +
+    '<h2 style="font-size:19px;margin-top:26px;border-bottom:1px solid ' + LINE + ';padding-bottom:10px">' + esc(m.sectionTitle || 'Resolución administrativa') + '</h2>' + kv(m.resolution) +
     box(m.reasonTitle, m.reason ? multi(m.reason) : 'No se registraron observaciones.', st) +
     '<p style="font-size:14px;line-height:1.6;font-weight:bold">' + esc(m.closing) + '</p>') +
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" bgcolor="' + NAVY + '" style="border-radius:8px;padding:16px;background:' + NAVY + '"><a href="' + esc(m.url) + '" style="color:#ffffff;font-size:13px;font-weight:bold;text-decoration:none;display:inline-block">CONSULTAR SOLICITUD EN OK DESPACHO</a></td></tr></table>' +
@@ -224,7 +244,7 @@ function renderText(m) {
   if (m.corrected) L.push('', 'CONDICIONES CORREGIDAS EN LA REVISIÓN COMERCIAL', 'Los datos de este correo son los VIGENTES: el comercial corrigió la solicitud a pedido de la revisión comercial.');
   if (m.isNew && m.revBlock) { L.push('', 'REVISIÓN COMERCIAL'); m.resolution.forEach(([k, v]) => line(k, v)); if (m.reason) L.push('', m.reasonTitle, m.reason.replace(/\r\n?/g, '\n').trim()); }
   if (m.isNew) L.push('', 'PENDIENTE DE APROBACIÓN', 'Esta solicitud todavía no se encuentra autorizada.', '');
-  else { L.push('', 'RESOLUCIÓN ADMINISTRATIVA'); m.resolution.forEach(([k, v]) => line(k, v));
+  else { L.push('', (m.sectionTitle || 'Resolución administrativa').toUpperCase()); m.resolution.forEach(([k, v]) => line(k, v));
     L.push('', m.reasonTitle, m.reason ? m.reason.replace(/\r\n?/g, '\n').trim() : 'No se registraron observaciones.', '', m.closing, ''); }
   L.push(
     'CONSULTAR SOLICITUD EN OK DESPACHO: ' + m.url, 'El acceso a la aplicación requiere usuario y permisos vigentes. Este correo no otorga acceso ni permisos.',

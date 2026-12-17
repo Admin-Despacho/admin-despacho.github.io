@@ -42,7 +42,9 @@ export const EV = { ENVIADA: 'Solicitud enviada a Administración', PENDIENTE: '
   REVISION_PENDIENTE: 'Pendiente de revisión comercial', REVISION_APROBADA: 'Revisión comercial aprobada · enviada a Administración', REVISION_DEVUELTA: 'Revisión comercial: modificaciones solicitadas',
   REVISION_REENVIADA: 'Comercial corrigió y reenvió a revisión', REVISION_RECHAZADA: 'Rechazada en la revisión comercial', REVISION_INTERVENIDA: 'Administración intervino la revisión comercial',
   REVISION_OMITIDA: 'Revisión comercial omitida · pasa a Administración', REVISION_NO_APLICA: 'Sin revisión comercial · pasa directo a Administración', REVISION_REASIGNADA: 'Revisión comercial reasignada',
-  REVISION_CORREGIDA: 'Comercial corrigió la solicitud', REVISION_DEVUELTA_CONVERTIDA: 'Devolución pasada al circuito anterior', ASIGNADA_POR_HORARIO: 'Asignada por horario' };
+  REVISION_CORREGIDA: 'Comercial corrigió la solicitud', REVISION_DEVUELTA_CONVERTIDA: 'Devolución pasada al circuito anterior', ASIGNADA_POR_HORARIO: "Asignada al reemplazo por horario", DEVUELTA_AL_TITULAR: "Volvió al titular al ingresar",
+  CUOTA_PRORROGA: 'Cuota · prórroga informada por el comercial', CUOTA_COBRADA: 'Cuota cobrada · recibo cargado', CUOTA_PAGO_PARCIAL: 'Cuota · pago parcial con recibo',
+  CUOTA_ATRASADA: 'Cuota sin cobrar · aviso por correo a Administración' };   // 16/12: cuotas a cobrar
 // con la revisión comercial, «Solicitud enviada» ya no va directo a Administración
 const evLabel = (r, k) => k === 'ENVIADA' && r && r.review && !/^NO_APLICA/.test(r.review.state || '') ? 'Solicitud enviada a revisión comercial' : (EV[k] || k);
 const RESOLVING = ['APROBADA', 'APROBADA_CON_MODIFICACIONES', 'RECHAZADA', 'DEVUELTA_CON_MODIFICACIONES', 'RETIRADA_POR_COMERCIAL', 'REVISION_RECHAZADA', 'REVISION_DEVUELTA'];

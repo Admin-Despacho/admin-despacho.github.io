@@ -11,6 +11,13 @@ export const SupabaseCom = {
   comMailIncidentResolve(id, action, confirm, note) { return this._rpc('com_mail_incident_resolve', { p_incident: id, p_action: action, p_confirm: confirm, p_note: note }); },
   comSetUsd(p_rate) { return this._rpc('com_set_usd_ars',{p_rate}); },
   comConfig() { return this._rpc('com_config', {}); },
+  // 15/12: horarios y reemplazos de aprobadores · cupo mensual de financiación propia (beta)
+  comHoursList() { return this._rpc('com_hours_list', {}); },
+  comHoursSet(user, h, substitute) { return this._rpc('com_hours_set', { p_user: user, p_lv_in: h.lv_in || '', p_lv_out: h.lv_out || '', p_sa_in: h.sa_in || '', p_sa_out: h.sa_out || '', p_substitute: substitute || null }); },
+  comHoursSetEnabled(on) { return this._rpc('com_hours_set_enabled', { p_on: !!on }); },
+  comFinQuotaStatus() { return this._rpc('com_fin_quota_status', {}); },
+  comFinQuotaSet(month, sales, pct, note) { return this._rpc('com_fin_quota_set', { p_month: month, p_sales: sales, p_pct: pct, p_note: note || null }); },
+  comFinQuotaSetEnabled(on) { return this._rpc('com_fin_quota_set_enabled', { p_on: !!on }); },
   comOrderAlerts(orders, cuits) { return this._rpc('com_order_alerts', { p_orders: orders, p_cuits: cuits }); },   // «CONSULTAR APROBACIÓN» (solo lectura)
   // ALARMA URGENTE (servidor: emisión, escalamiento a 3 min por pg_cron, atender, historial inmutable)
   comAlarmRaise(order, sheet, client, cuit, reason, opId) { return this._rpc('com_alarm_raise', { p_order_ref: order, p_sheet_key: sheet, p_client_name: client, p_client_cuit: cuit, p_reason: reason, p_op_id: opId }); },
@@ -150,9 +157,99 @@ export const DemoCom = {
       [{ c: 'TECNOLOGIA DEL NORTE S.A.', cuit: '30500010912', saldo: 1250000 }, { c: 'COMERCIAL CUYO S.R.L.', cuit: '30717780406', saldo: 300000 }], today + 'T12:00:00Z');
   },
   async _comMe() { const me = await this.me(); if (!me || me.status !== 'ACTIVO') throw E('FORBIDDEN'); this._sessUser = me.id; return me; },
+  // ===== 15/12 · HORARIOS Y REEMPLAZOS DE APROBADORES (= servidor 20261215000100) =====
+  _arNow(t) { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' }).formatToParts(new Date(t)).map(x => [x.type, x.value]));
+    return { ymd: p.year + '-' + p.month + '-' + p.day, min: Number(p.hour) * 60 + Number(p.minute), dow: { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday] }; },
+  _hm2m(x) { if (!x) return null; const [h, m] = String(x).split(':').map(Number); return h * 60 + m; },
+  _hoursDay(u, t) { const h = (this.db.com.hours || {})[u]; if (!h) return null; const a = this._arNow(t); return a.dow === 7 ? [null, null] : a.dow === 6 ? [this._hm2m(h.sa_in), this._hm2m(h.sa_out)] : [this._hm2m(h.lv_in), this._hm2m(h.lv_out)]; },
+  _hoursIn(u, t) { const d = this._hoursDay(u, t); if (!d) return null; const m = this._arNow(t).min; return d[0] != null && m >= d[0] && m < d[1]; },
+  _hoursOk(u) { return !!u && (this.db.users || []).some(x => x.id === u && x.status === 'ACTIVO' && hasPerm(x, 'com.approve')); },
+  _hoursCapable(u) { const x = (this.db.users || []).find(y => y.id === u); return !!x && ['ACTIVO', 'INVITACION_PENDIENTE'].includes(x.status) && hasPerm({ ...x, status: 'ACTIVO' }, 'com.approve'); },
+  _hoursWhy(u) { const x = (this.db.users || []).find(y => y.id === u); return !x ? 'usuario inexistente' : x.status !== 'ACTIVO' ? 'cuenta ' + x.status + ' (todavía no habilitada)' : !hasPerm(x, 'com.approve') ? 'sin permiso efectivo para aprobar' : null; },
+  _hoursPick(tit, t) { const c = this.db.com, h = (c.hours || {})[tit];
+    if ((c.settings || {}).hours_enabled === false || !h || this._hoursIn(tit, t) !== false || !this._hoursOk(h.substitute) || this._hoursIn(h.substitute, t) !== true) return { approver: tit };
+    const d = this._hoursDay(tit, t), a = this._arNow(t), hh = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'), antes = d[0] != null && a.min < d[0];
+    return { approver: h.substitute, titular: tit, return_at: antes ? new Date(new Date(a.ymd + 'T' + hh(d[0]) + ':00-03:00')).toISOString() : null,
+      motivo: 'Reemplazo de ' + String(this._comName(tit)).split(' — ')[0] + ' fuera de horario' + (antes ? ' (ingresa ' + hh(d[0]) + '; si sigue pendiente vuelve a él)' : d[0] == null ? ' (hoy no trabaja)' : ' (ya se retiró)') }; },
+  _hoursReturnDue() { const c = this.db.com, now = Date.now(); let n = 0;
+    (c.requests || []).filter(q => q.hours_titular && !q.hours_returned_at && ((q.hours_return_at && Date.parse(q.hours_return_at) <= now) || (q.status === 'PENDIENTE' && !this._hoursOk(q.assigned_approver_id)))).forEach(q => {
+      q.hours_returned_at = new Date().toISOString(); if (q.status !== 'PENDIENTE' || !this._hoursOk(q.hours_titular)) return;
+      const sub = q.assigned_approver_id, subOk = this._hoursOk(sub), nm = id => String(this._comName(id)).split(' — ')[0]; q.assigned_approver_id = q.hours_titular; q.version++; q.updated_at = new Date().toISOString();
+      const sys = { id: null }, s = this._comEvent(q, 'DEVUELTA_AL_TITULAR', subOk ? 'Ingresó ' + nm(q.hours_titular) + ': vuelve al titular porque ' + nm(sub) + ' no la resolvió.' : 'Vuelve al titular: ' + nm(sub) + ' ya no está habilitado (' + this._hoursWhy(sub) + ').', null, null, sys);
+      this._comNotify(q, s, q.hours_titular, 'NUEVA', 'Autorización ' + q.number + ' vuelve a vos', (q.kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + q.client.razon_social + ' · sigue pendiente');
+      try { this._alarmForRequest(q, sys); } catch (e) { }   // = disparador de reasignación: la alarma arranca de nuevo por el titular
+      n++; });
+    if (n) this._save(); return n; },
+  async comHoursList() { const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo Administración'); const H = c.hours || {};
+    return { enabled: (c.settings || {}).hours_enabled !== false, items: (this.db.users || []).filter(u => this._hoursCapable(u.id)).sort((a, b) => String(a.full_name).localeCompare(String(b.full_name))).map(u => { const h = H[u.id] || {}, sOk = h.substitute ? this._hoursOk(h.substitute) : true;
+      return { user_id: u.id, name: this._comName(u.id), email: u.email || null, status: u.status, habilitado: this._hoursOk(u.id), motivo_no_habilitado: this._hoursWhy(u.id), lv_in: h.lv_in || null, lv_out: h.lv_out || null, sa_in: h.sa_in || null, sa_out: h.sa_out || null,
+        substitute: h.substitute || null, substitute_name: h.substitute ? this._comName(h.substitute) : null, substitute_email: h.substitute ? ((this.db.users || []).find(x => x.id === h.substitute) || {}).email || null : null,
+        aviso: sOk ? null : 'El reemplazo ' + String(this._comName(h.substitute)).split(' — ')[0] + ' no recibe solicitudes: ' + this._hoursWhy(h.substitute) + '. Mientras tanto se respeta la asignación de siempre.', ahora_en_horario: this._hoursIn(u.id, Date.now()), updated_at: h.updated_at || null }; }) }; },
+  async comHoursSet(user, h, substitute) { const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo Administración');
+    if (!this._hoursCapable(user)) throw E('NOT_APPROVER', 'el usuario no tiene permiso para aprobar'); if (substitute && (!this._hoursCapable(substitute) || substitute === user)) throw E('BAD_SUBSTITUTE', 'el reemplazo debe ser otro usuario con permiso para aprobar');
+    for (const [i, o] of [[h.lv_in, h.lv_out], [h.sa_in, h.sa_out]]) if (!!i !== !!o || (i && this._hm2m(i) >= this._hm2m(o))) throw E('BAD_HOURS', 'completá ingreso y salida (el ingreso antes que la salida), o dejá los dos vacíos');
+    c.hours = c.hours || {}; c.hours[user] = { lv_in: h.lv_in || null, lv_out: h.lv_out || null, sa_in: h.sa_in || null, sa_out: h.sa_out || null, substitute: substitute || null, updated_at: new Date().toISOString(), updated_by: me.id };
+    this._save(); return { ok: true, aviso: substitute && !this._hoursOk(substitute) ? 'Guardado. ' + String(this._comName(substitute)).split(' — ')[0] + ' todavía no recibe solicitudes (' + this._hoursWhy(substitute) + '): mientras tanto se respeta la asignación de siempre.' : null }; },
+  async comHoursSetEnabled(on) { const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo Administración'); c.settings.hours_enabled = !!on; this._save(); return { ok: true, enabled: !!on }; },
+  // ===== 15/12 · CUPO MENSUAL DE FINANCIACIÓN PROPIA · BETA (= servidor 20261215000200): solo informa, nunca bloquea =====
+  _finMonth(t) { return this._arNow(t || Date.now()).ymd.slice(0, 8) + '01'; },
+  // deuda vigente (= servidor V2): criterios del KPI (comp_group + part_key + coexistencia + conflictos) sobre el SALDO de la última carga válida
+  _finDebt() { const c = this.db.com, OK = (c.ingests || []).filter(i => i.kind === 'SC' && i.status === 'OK').sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id), g = OK[0], r2 = v => Math.round(v * 100) / 100;
+    if (!g) return { status: 'A_VERIFICAR', motivos: ['no hay ninguna carga válida del «Saldo comprobante»'], total: null };
+    const okIds = new Set(OK.map(i => i.id)), grp = d => d.key.split('|').slice(0, 2).join('|'), part = d => d.key.split('|')[2], venta = d => d.class === 'VENTA' && ['FAC', 'NDP'].includes(d.prefix) && Number(d.amount) > 0;
+    const D = Object.values(c.docs || {}).filter(venta), pend = new Set(D.filter(d => d.last === g.id && Number(d.saldo) > 0).map(grp)), G = {};
+    D.filter(d => pend.has(grp(d))).forEach(d => (G[grp(d)] = G[grp(d)] || []).push(d));
+    const cls = Object.entries(G).map(([k, rows]) => { const partes = new Set(rows.map(part)), porCarga = {}; rows.forEach(r => (r.pres || [r.first, r.last]).filter(x => okIds.has(x) && x <= g.id).forEach(x => (porCarga[x] = porCarga[x] || new Set()).add(part(r))));
+      const juntas = Math.max(0, ...Object.values(porCarga).map(x => x.size)), vig = rows.filter(r => r.last === g.id && Number(r.saldo) > 0), saldo = r2(vig.reduce((t, r) => t + Number(r.saldo), 0)), importe = Math.max(...rows.map(r => Number(r.amount)));
+      const contra = new Set(rows.map(r => r.amount)).size > 1 || new Set(rows.map(r => r.date)).size > 1 || rows.some(r => r.status === 'CONFLICTO'), sinParte = rows.some(r => part(r) === '-');
+      const estado = partes.size < 2 ? 'VENTA_COMUN' : contra || sinParte || juntas < 2 || saldo > importe * 1.005 ? 'A_VERIFICAR' : 'FINANCIADA';
+      return { k, cuit: rows[0].cuit, comp: rows[0].comp, estado, saldo, pend: vig.length, motivo: contra ? 'importe original o fecha de emisión contradictorios' : sinParte ? 'una parte sin cuota ni vencimiento' : juntas < 2 ? 'ninguna carga válida contiene dos de sus cuotas juntas' : saldo > importe * 1.005 ? 'saldo mayor que el importe del comprobante' : null }; });
+    const F = cls.filter(x => x.estado === 'FINANCIADA'), V = cls.filter(x => x.estado === 'A_VERIFICAR'), prev = Math.max(0, ...OK.slice(1, 6).filter(i => Date.parse(i.at) > Date.parse(g.at) - 30 * 864e5).map(i => i.rows || 0)) || null;
+    const filas = g.rows || Object.values(c.docs || {}).filter(d => d.last === g.id).length, mot = [];
+    if (prev && filas < prev * 0.7) mot.push('la última carga tiene ' + filas + ' filas contra ' + prev + ' de las anteriores: puede estar filtrada o incompleta');
+    if (Date.parse(g.at) < Date.now() - 3 * 864e5) mot.push('la última carga válida tiene más de 3 días');
+    if (!F.length && !V.length) mot.push('la carga no permite identificar ninguna financiación con saldo');
+    const err = (c.ingests || []).filter(i => i.kind === 'SC' && i.status !== 'OK' && i.at > g.at).sort((a, b) => a.at < b.at ? 1 : -1)[0];
+    return { status: mot.length ? 'A_VERIFICAR' : 'VERIFICADA', motivos: mot, total: r2(F.reduce((t, x) => t + x.saldo, 0)), comprobantes: F.length, clientes: new Set(F.map(x => x.cuit)).size,
+      cuotas_pendientes: F.reduce((t, x) => t + x.pend, 0), una_cuota_pendiente: F.filter(x => x.pend === 1).length, a_verificar: V.length, a_verificar_saldo: r2(V.reduce((t, x) => t + x.saldo, 0)),
+      a_verificar_detalle: V.sort((a, b) => b.saldo - a.saldo).slice(0, 10).map(x => ({ comprobante: x.comp, saldo: x.saldo, motivo: x.motivo })), ventas_comunes_con_saldo: cls.filter(x => x.estado === 'VENTA_COMUN').length,
+      carga: { id: g.id, at: g.at, archivo: g.file_name || g.archivo || null, filas, sin_cuit: (g.stats && g.stats.sin_cuit) || 0 }, posterior_no_valida: err ? { at: err.at, estado: err.status } : null }; },
+  // aprobadas en la app que todavía no figuran en Cianbox (= servidor): sin duplicar las que ya tienen su factura en el Saldo comprobante
+  _finUnreflected(loadAt) { const c = this.db.com, hoy = this._arNow(Date.now()).ymd, norm = t => String(t || '').toUpperCase().replace(/[\s[\]\-_.()]/g, ''), D = Object.values(c.docs || {});
+    const A = (c.requests || []).filter(q => q.kind === 'FINANCIACION' && ['APROBADA', 'APROBADA_MOD'].includes(q.status) && q.decided_at && Date.parse(q.decided_at) > Date.now() - 120 * 864e5 && ((q.final_terms || q.current_terms || {}).last_due || hoy) >= hoy)
+      .map(q => { const amount = Number((q.final_terms || q.current_terms).amount) || 0, cuit = q.client && q.client.cuit, inv = (this.db.orderInvoices || []).filter(x => q.order_ref && String(x.order_number) === String(q.order_ref).replace(/^0+/, '')).flatMap(x => x.invoices || []);
+        const porPedido = inv.some(i => D.some(d => d.cuit === cuit && (d.key.split('|')[1] === norm(i) || norm(d.comp) === norm(i)))), porImporte = D.some(d => d.cuit === cuit && d.class === 'VENTA' && d.date >= String(q.decided_at).slice(0, 10) && Number(d.amount) >= amount * 0.99 && Number(d.amount) <= amount * 1.01 && d.key.split('|')[2] !== '-');
+        return { number: q.number, amount, decided_at: q.decided_at, ref: porPedido || porImporte }; });
+    const N = A.filter(x => !x.ref); return { total: Math.round(N.reduce((t, x) => t + x.amount, 0) * 100) / 100, cantidad: N.length, posteriores_a_la_carga: N.filter(x => !loadAt || x.decided_at > loadAt).length, reflejadas: A.length - N.length, detalle: N.map(({ ref, ...x }) => x) }; },
+  _finCalc(except) { const c = this.db.com, s = c.settings || {}; if (s.fin_quota_enabled === false) return { enabled: false };
+    const m = this._finMonth(), qt = (c.finQuota || {})[m], amt = q => Number((q.final_terms || q.current_terms || {}).amount) || 0;
+    const granted = (c.requests || []).filter(q => q.kind === 'FINANCIACION' && ['APROBADA', 'APROBADA_MOD'].includes(q.status) && q.decided_at && this._finMonth(q.decided_at) === m && q.id !== except).reduce((t, q) => t + amt(q), 0);
+    const cb = this._finDebt(), nr = this._finUnreflected(cb.carga && cb.carga.at), d = (cb.total || 0) + nr.total, debt = { ...cb, cianbox: cb.total, no_reflejadas: nr, vigente: d };
+    if (!qt) return { enabled: true, beta: true, month: m, loaded: false, granted, debt };
+    const quota = Math.round(qt.sales * qt.pct) / 100, rq = quota - granted, rd = quota - d, raw = Math.min(rq, rd);
+    return { enabled: true, beta: true, month: m, loaded: true, sales: qt.sales, pct: qt.pct, quota, granted, debt, debt_limit: quota, rest_quota: rq, rest_debt: rd, available: Math.max(0, raw), available_raw: raw, excess: Math.max(0, -raw),
+      limited_by: rq <= rd ? 'CUPO' : 'DEUDA', certified: cb.status === 'VERIFICADA', set_by: this._comName(qt.set_by), set_at: qt.set_at }; },
+  async comFinQuotaStatus() { const me = await this._comMe(), c = this._com(); if (!(hasPerm(me, 'com.request') || hasPerm(me, 'com.approve') || this._comAdmin(me))) throw E('FORBIDDEN');
+    const r = this._finCalc(); if (this._comAdmin(me) && r.enabled) { const U = c.finUses || {};
+      r.is_admin = true; r.uses = Object.values(U).filter(u => u.month === r.month).sort((a, b) => a.at < b.at ? 1 : -1).map(u => { const q = c.requests.find(x => x.id === u.request_id) || {}, e = [...c.events].reverse().find(x => x.request_id === u.request_id && /^APROBADA/.test(x.kind));
+        return { number: q.number, client: q.client && q.client.razon_social, amount: u.amount, exceeds: u.exceeds, excess: u.excess, certified: u.certified, available_before: u.available_before, by: this._comName(u.decided_by), at: u.at, reason: e ? e.reason : null }; });
+      r.history = ((c.finQuota || {})[r.month] || {}).history || []; }
+    return r; },
+  async comFinQuotaSet(month, sales, pct, note) { const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo los Administradores cargan el cupo');
+    const m = String(month || '').slice(0, 8) + '01'; if (!(Number(sales) > 0)) throw E('BAD_SALES', 'ingresá las ventas del mes anterior'); if (!(Number(pct) > 0 && Number(pct) <= 50)) throw E('BAD_PCT', 'el porcentaje va de 0,1 a 50');
+    c.finQuota = c.finQuota || {}; const old = c.finQuota[m];
+    if (old) { if (old.sales === Number(sales) && old.pct === Number(pct)) return { ok: true, unchanged: true }; if (String(note || '').trim().length < 5) throw E('REASON_REQUIRED', 'para corregir el cupo indicá el motivo');
+      c.finQuota[m] = { sales: Number(sales), pct: Number(pct), set_by: me.id, set_at: new Date().toISOString(), note: String(note).trim(), history: [...(old.history || []), { sales: old.sales, pct: old.pct, by: this._comName(old.set_by), at: old.set_at, note: old.note, corrected_at: new Date().toISOString(), reason: String(note).trim() }] }; }
+    else c.finQuota[m] = { sales: Number(sales), pct: Number(pct), set_by: me.id, set_at: new Date().toISOString(), note: String(note || '').trim() || null, history: [] };
+    this._save(); return { ok: true, month: m, quota: Math.round(sales * pct) / 100 }; },
+  async comFinQuotaSetEnabled(on) { const me = await this._comMe(), c = this._com(); if (!this._comAdmin(me)) throw E('FORBIDDEN', 'solo Administración'); c.settings.fin_quota_enabled = !!on; this._save(); return { ok: true, enabled: !!on }; },
+  _finOnApprove(q) { try { const r = this._finCalc(q.id); if (!r.loaded) return; const c = this.db.com, amount = Number((q.final_terms || q.current_terms).amount) || 0; c.finUses = c.finUses || {};
+    if (!c.finUses[q.id]) c.finUses[q.id] = { request_id: q.id, month: r.month, amount, quota: r.quota, granted_before: r.granted, debt: r.debt.vigente, debt_status: r.debt.status, available_before: r.available_raw, exceeds: amount > r.available_raw,
+      excess: Math.max(0, amount - Math.max(0, r.available_raw)), certified: r.certified, sales: r.sales, pct: r.pct, decided_by: q.decided_by, at: new Date().toISOString() }; } catch (e) { } },
   _comAdmin(me) { return !!me && me.role === 'ADMIN' && me.status === 'ACTIVO' && !(me.disabled_modules || []).includes('COMERCIAL'); },   // N-V4-01 (= servidor)
   _alarmRole(a, me) {   // N-V4-01 (= _com_alarm_role): papel con el permiso ACTUAL; una asignación histórica no da acceso
     if (!me) return null;
+    if (a.cuota_slot) return me.id === a.initial_user && hasPerm(me, 'com.request') ? 'COMERCIAL_CUOTA' : null;   // 16/12: cuotas a cobrar (solo el responsable)
     if (a.review_stage) return me.id === a.initial_user && this._revCan(me) ? 'REVISOR_COMERCIAL' : a.raised_by === me.id && (this.db.com.requests || []).some(q => q.id === a.request_id && q.requested_by === me.id) ? 'SOLICITANTE' : null;   // 15/12
     if (me.id === a.initial_user && hasPerm(me, 'com.approve')) return 'DESTINATARIO_INICIAL';
     if ((a.escalated_to || []).includes(me.id) && hasPerm(me, 'com.approve')) return 'ESCALAMIENTO';
@@ -358,20 +455,23 @@ export const DemoCom = {
     const cl = c.clients.find(x => x.id === clientId); if (!cl) throw E('CLIENT_NOT_FOUND', 'CLIENTE NO ENCONTRADO');
     if (cl.status !== 'ACTIVO') throw E('CLIENT_IN_REVIEW', 'el cliente está pendiente de revisión (' + cl.review_reasons.join(', ') + ')');
     const t = this._comTerms(kind, terms, cl, arDate()), now = new Date().toISOString();   // fecha ARGENTINA de creación (= servidor)
+    let hp = { approver: ap }; try { hp = this._hoursPick(ap, Date.now()); } catch (e) { }   // 15/12: horario del titular (nunca bloquea)
+    const apE = hp.approver;
     const q = { id: 'aut-' + (++c.seq), number: 'AUT-' + String(c.seq).padStart(6, '0'), kind, client_id: cl.id, client: { id: cl.id, erp_id: cl.erp_id, razon_social: cl.razon_social, nombre: cl.nombre, doc_type: cl.doc_type, doc_number: cl.doc_number, cuit: cl.cuit },
-      channel: a.channel, branch: a.branch || null, cartera_label: a.cartera_label || null, requested_by: me.id, assigned_approver_id: ap, order_ref: String(orderRef || '').trim().slice(0, 60) || null, notes: String(notes || '').trim().slice(0, 600) || null,
+      channel: a.channel, branch: a.branch || null, cartera_label: a.cartera_label || null, requested_by: me.id, assigned_approver_id: apE, hours_titular: hp.titular || null, hours_return_at: hp.return_at || null, order_ref: String(orderRef || '').trim().slice(0, 60) || null, notes: String(notes || '').trim().slice(0, 600) || null,
       original_terms: t, current_terms: t, final_terms: null, kpi: kind === 'FINANCIACION' ? this._comKpi(cl.id) : { status: 'NO_APLICA' }, status: 'PENDIENTE', decided_by: null, decided_at: null, decided_as: null, version: 1, op_id: opId || null, created_at: now, updated_at: now };
-    q.usd_ars=c.settings.usd_ars; this._revOnCreate(q);   // 15/12: revisión comercial (o su excepción registrada)
+    q.usd_ars=c.settings.usd_ars; this._revOnCreate(q); if (q.status === 'REVISION') Object.assign(q, {assigned_approver_id: ap, hours_titular: null, hours_return_at: null});   // 15/12: revisión comercial (o su excepción registrada)
     c.requests.push(q); this._comEvent(q, 'ENVIADA', null, null, t, me);
     if (q.status === 'REVISION') { const rn = this._comEvent(q, 'REVISION_PENDIENTE', 'Revisión comercial: ' + this._revName(), null, null, me);
       this._comNotify(q, rn, q.review_by, 'NUEVA', 'Autorización ' + q.number + ' · revisión comercial pendiente', (kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + cl.razon_social);
       try { this._revAlarmStart(q, me); } catch (e) { } c.revMail = c.revMail || []; c.revMail.push({ request: q.number, kind: 'ENVIADA', to: [this._comName(q.review_by), this._comName(me.id)], cc: 'ninguna' });
       this._save(); return { id: q.id, number: q.number, status: q.status, approver: this._comName(q.review_by), stage: 'REVISION_COMERCIAL', repeated: false }; }
     if (q.review_state) this._comEvent(q, 'REVISION_NO_APLICA', q.review_state === 'NO_APLICA_PROPIA' ? 'Solicitud propia del revisor comercial: pasa directo a Administración' : q.review_state === 'NO_APLICA_AUSENCIA' ? 'Revisión comercial omitida por ausencia de ' + this._revName() : 'Revisión comercial omitida: el revisor no está habilitado', null, null, me);
-    const n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
-    this._comNotify(q, n, ap, 'NUEVA', 'Autorización ' + q.number + ' pendiente', (kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + cl.razon_social);
+    let n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
+    if (hp.titular) n = this._comEvent(q, 'ASIGNADA_POR_HORARIO', hp.motivo, null, null, me);
+    this._comNotify(q, n, apE, 'NUEVA', 'Autorización ' + q.number + ' pendiente', (kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + cl.razon_social);
     try { this._alarmForRequest(q, me); } catch (e) { (this.db.auditLog = this.db.auditLog || []).push({ actor_id: me.id, action: 'COM_ALARMA_NUEVA_ERROR', after: { solicitud: q.number, error: String(e && e.message || e) }, at: new Date().toISOString() }); }   // nunca bloquea la solicitud
-    this._save(); return { id: q.id, number: q.number, status: q.status, approver: this._comName(ap), repeated: false };
+    this._save(); return { id: q.id, number: q.number, status: q.status, approver: this._comName(apE), repeated: false };
   },
   async comDecide(id, version, decision, terms, reason) {
     const me = await this._comMe(), c = this._com(), q = c.requests.find(x => x.id === id); if (!q) throw E('NOT_FOUND');
@@ -388,6 +488,8 @@ export const DemoCom = {
     this._comNotify(q, n, q.requested_by, ev, 'Autorización ' + q.number + ' · ' + ev.replace(/_/g, ' '), 'Resuelta por ' + this._comName(me.id) + (as === 'SUPLENTE_ADMIN' ? ' (asignada a ' + this._comName(q.assigned_approver_id) + ')' : ''));
     if (as === 'SUPLENTE_ADMIN') this._comNotify(q, n, q.assigned_approver_id, 'RESUELTA_POR_SUPLENTE', 'Autorización ' + q.number + ' resuelta por ' + this._comName(me.id), ev);
     this._alarmCloseOnResolution(q, me);
+    if (q.kind === 'FINANCIACION' && ['APROBADA', 'APROBADA_MOD'].includes(st) && this._cuotasOnApprove) this._cuotasOnApprove(q);   // 16/12: cuotas a cobrar (= servidor)
+    if (q.kind === 'FINANCIACION' && ['APROBADA', 'APROBADA_MOD'].includes(st) && (c.settings || {}).fin_quota_enabled !== false) this._finOnApprove(q);   // 15/12: foto frente al cupo (beta)
     this._save(); return { id: q.id, status: st, decided_as: as, version: q.version };
   },
   async comRespond(id, version, accept, comment) {
@@ -407,7 +509,7 @@ export const DemoCom = {
       timeline: ev.map(e => ({ seq: e.seq, kind: e.kind, by: e.actor_label, at: e.at, reason: full ? e.reason : null, assigned: this._comName(e.assigned), terms_after: full ? e.terms_after : null })) };
   },
   async comList(scope, status = null, limit = 30, offset = 0) {
-    const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me);
+    const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me); this._hoursReturnDue();   // = tarea por minuto del servidor
     if (scope === 'MIS' && !hasPerm(me, 'com.request')) throw E('FORBIDDEN'); if (scope === 'BANDEJA' && !(hasPerm(me, 'com.approve') || adm)) throw E('FORBIDDEN'); if (scope === 'TODAS' && !(adm || this._comViewer(me))) throw E('FORBIDDEN');
     return c.requests.filter(q => (scope === 'MIS' ? q.requested_by === me.id : scope === 'BANDEJA' ? (q.assigned_approver_id === me.id || adm) : true) && (!status || q.status === status))
       .sort((a, b) => (a.status !== 'PENDIENTE') - (b.status !== 'PENDIENTE') || b.updated_at.localeCompare(a.updated_at)).slice(offset, offset + Math.min(limit, 100)).map(q => this._comView(q, true));
@@ -465,7 +567,7 @@ export const DemoCom = {
       a.chain_turn = tu.k; a.version++; this._alarmEvent(a, 'TURNO', null, { recipient_id: tu.user, turno: tu.k + 1 });
       this._alarmNotify(a, tu.user, 'COM_ALARMA', tu.k >= a.chain.length ? 'NUEVA SOLICITUD COMERCIAL · SIN ATENDER' : 'NUEVA SOLICITUD COMERCIAL', q ? this._alarmText(q) : 'Autorización ' + a.order_ref, null); n++; });
     return n; },
-  _alarmEscalateDue() { const c = this.db.com, now = Date.now(); let n = this._revDue(null) + this._alarmRotateDue();
+  _alarmEscalateDue() { const c = this.db.com, now = Date.now(); let n = this._revDue(null) + this._hoursReturnDue() + this._alarmRotateDue() + (this._cuotaDue ? this._cuotaDue() : 0);   // 16/12: cuotas a cobrar
     (c.alarms || []).filter(a => a.status === 'PENDIENTE_ATENCION' && !a.escalated_at && Date.parse(a.escalate_at) <= now).forEach(a => {
       a.escalated_at = new Date().toISOString(); a.escalated_to = this._alarmEscalation().filter(x => x !== a.initial_user); a.version++;
       if (!a.escalated_to.length) {   // sin ampliación: error registrado, aviso a Wilfredo y a quien la pidió; la alarma SIGUE pendiente
@@ -478,8 +580,8 @@ export const DemoCom = {
     branch: a.branch, reason: a.reason, raised_by: lab(a.raised_by), raised_at: a.raised_at, initial_user: lab(a.initial_user), escalate_at: a.escalate_at, escalated_at: a.escalated_at,
     escalated_to: (a.escalated_to || []).map(lab), status: a.status, attended_by: lab(a.attended_by), attended_at: a.attended_at, seconds_to_attend: a.seconds_to_attend, version: a.version,
     request: a.request_id ? (() => { const q = this.db.com.requests.find(x => x.id === a.request_id); return q ? { id: q.id, number: q.number, status: q.status } : null; })() : null,
-    revision_comercial: !!a.review_stage,
-    ring: a.status === 'PENDIENTE_ATENCION' && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && (hasPerm(me, 'com.approve') || (a.review_stage && this._revCan(me))) && (!a.chain || this._alarmTurn(a, Date.now()).user === me.id),
+    revision_comercial: !!a.review_stage, cuotas: a.cuota_items || null, cuota_slot: a.cuota_slot || null,   // 16/12
+    ring: a.status === 'PENDIENTE_ATENCION' && (!a.cuota_slot || me.id === a.initial_user) && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && (!!a.cuota_slot || hasPerm(me, 'com.approve') || (a.review_stage && this._revCan(me))) && (!a.chain || this._alarmTurn(a, Date.now()).user === me.id),
     circuito: a.chain ? (() => { const tu = this._alarmTurn(a, Date.now()); return { turno: lab(tu.user), siguiente: lab(tu.next), segundos: a.chain_step, cambia_a_las: tu.cambia, nueva_solicitud: true }; })() : null,
     can_attend: a.status === 'PENDIENTE_ATENCION' && !!this._alarmRole(a, me) && this._alarmRole(a, me) !== 'SOLICITANTE' }; },
   // ALARMA URGENTE DESDE LA SOLICITUD (= servidor 001300): sesión/rol → idempotencia → solicitud → PENDIENTE → motivo → UNA activa por solicitud → alta
@@ -853,9 +955,14 @@ export const DemoCom = {
     if (r.user && q.requested_by === r.user) q.review_state = 'NO_APLICA_PROPIA'; else if (!this._revIsReviewer(r.user)) q.review_state = 'NO_APLICA_SIN_REVISOR';
     else if (this._revAbsent()) q.review_state = 'NO_APLICA_AUSENCIA'; else Object.assign(q, { status: 'REVISION', review_state: 'PENDIENTE', review_by: r.user, review_round: 1, review_since: q.created_at }); },
   _revRoute(q) { const c = this.db.com, key = q.channel === 'CARTERA' ? 'CARTERA' : 'SUCURSAL:' + q.branch, t = c.routing[key]; return (this.db.users || []).some(u => u.id === t && u.status === 'ACTIVO') ? t : q.assigned_approver_id; },
-  _revToAdmin(q, kind, reason, state, me) { const c = this.db.com, now = new Date().toISOString(); q.assigned_approver_id = this._revRoute(q);
+  _revToAdmin(q, kind, reason, state, me) { const c = this.db.com, now = new Date().toISOString(); const tit = this._revRoute(q);
+    let hp = {approver: tit};
+    try { hp = this._hoursPick(tit, Date.now()); } catch {}
+    Object.assign(q, {assigned_approver_id: hp.approver, hours_titular: hp.titular || null, hours_return_at: hp.return_at || null, hours_returned_at: null});
     Object.assign(q, { status: 'PENDIENTE', review_state: state, admin_since: now, version: q.version + 1, updated_at: now }); if (state === 'APROBADA') Object.assign(q, { reviewed_at: now, reviewed_by: me.id });
-    this._alarmCloseOnResolution(q, me); this._comEvent(q, kind, String(reason || '').trim() || null, null, null, me); const n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
+    this._alarmCloseOnResolution(q, me); this._comEvent(q, kind, String(reason || '').trim() || null, null, null, me);
+    if (hp.titular) this._comEvent(q, 'ASIGNADA_POR_HORARIO', hp.motivo, null, null, me);
+    const n = this._comEvent(q, 'PENDIENTE', null, null, null, me);
     this._comNotify(q, n, q.assigned_approver_id, 'NUEVA', 'Autorización ' + q.number + ' pendiente', (q.kind === 'FINANCIACION' ? 'Financiación propia' : 'Aceptación de e-cheq') + ' · ' + q.client.razon_social + (state === 'APROBADA' ? ' · revisada por ' + me.full_name : ''));
     try { this._alarmForRequest(q, me); } catch (e) { } c.revMail = c.revMail || []; c.revMail.push({ request: q.number, kind, to: [this._comName(q.assigned_approver_id), state === 'APROBADA' || state === 'INTERVENIDA' ? this._comName(q.review_by) : null, this._comName(q.requested_by)].filter(Boolean), cc: 'copias autorizadas' }); },
   _revDue(me) { const c = this.db.com, L = c.requests.filter(q => q.status === 'REVISION'); if (!L.length) return 0; const r = this._revCfg(); let why = null, st = null;
