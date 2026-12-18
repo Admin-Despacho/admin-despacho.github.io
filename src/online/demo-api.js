@@ -48,7 +48,8 @@ export function demoSeed() {
       Object.assign(u('u-wilfredo', 'Wilfredo Guzmán', 'wilfredo@okdespacho.demo', 'SOLO_LECTURA', 'ACTIVO', [], 8), { permission_overrides: { 'com.approve': true } }),
       u('u-franco', 'Franco Gutiérrez', 'franco@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),
       u('u-gabriela', 'Gabriela Brandani', 'gabriela@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),
-      u('u-operario', 'Operario Depósito', 'operario@okdespacho.demo', 'OPERARIO_DEPOSITO', 'ACTIVO', [], 8)
+      u('u-operario', 'Operario Depósito', 'operario@okdespacho.demo', 'OPERARIO_DEPOSITO', 'ACTIVO', [], 8),
+      u('u-devmc', 'Control Devoluciones Demo', 'devoluciones@okdespacho.demo', 'DEVOLUCIONES_MONTECASEROS', 'ACTIVO', [], 9)   // 18/12 · Devoluciones (beta), ficticio
     ],
     // Hojas de prueba (la publicación real llega en Fase 2)
     routes: [
@@ -83,7 +84,7 @@ export class DemoApi {
   _user(id) { return this.db.users.find(x => x.id === id); }
   _activeRoutes(id) { return this.db.routes.filter(r => r.responsable_id === id && ['BORRADOR', 'PUBLICADA', 'EN_CURSO'].includes(r.operational_status)); }
   _audit(actor, action, target, before, after) { this.db.audit.push({ at: new Date().toISOString(), actor_id: actor ? actor.id : null, action, target_id: target || null, before: before || null, after: after || null }); }
-  reset() { this.db = demoSeed(); this._save(); this.signOut(); }
+  reset() { this.db = demoSeed(); this._save(); try { this.storage && this.storage.removeItem('okd_online_demo_dev_v1'); } catch (e) { } this.signOut(); }   // 18/12: también Devoluciones (beta)
 
   // Sesión: si Administración cerró las sesiones del usuario, la sesión vieja deja de valer.
   async getSession() {

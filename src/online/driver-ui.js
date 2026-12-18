@@ -3,7 +3,8 @@
 import { canSwitch, switcherHtml } from './role-view.js';
 import { esc } from './util.js';
 import { docError } from './receiver-doc.js';   // V4.28: DNI / CUIL / CUIT
-import { ROLE_LABEL } from '../../supabase/functions/_shared/rules.js';
+import { ROLE_LABEL, hasPerm } from '../../supabase/functions/_shared/rules.js';
+import { devSection, devOn, refreshDev, renderDevTab } from './driver-dev.js';   // 18/12 · Devoluciones (beta)
 import { openAccount } from './account-ui.js';
 import { byOrder, currentStop, futureStops } from '../../supabase/functions/_shared/internal-route.js';
 import { passkeysSupported } from './webauthn.js';
@@ -157,6 +158,8 @@ export class DriverApp {
     this.kC = 'okd_drv_cache:' + me.id; this.kQ = 'okd_drv_queue:' + me.id;
     this.routes = this._ls(this.kC) || []; this.queue = this._ls(this.kQ) || [];
     this.tab = 'HOY'; this.openId = null; this.conn = 'live'; this.known = new Set(this.routes.map(r => r.id));
+    // Devoluciones (beta): configuración, catálogo precargado y mis devoluciones guardados en el celular (sirven sin conexión)
+    this.dev = this._ls('okd_drv_dev:' + me.id); this.devCat = this._ls('okd_drv_devcat:' + me.id); this.devMine = this._ls('okd_drv_devmine:' + me.id); this.devForm = null;
   }
   _ls(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
   _sv(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
@@ -210,6 +213,8 @@ export class DriverApp {
       if (nuevas.length && silent !== 'boot') this.toast('NUEVA HOJA PUBLICADA · Hoja ' + nuevas.map(r => r.number).join(', '));
       if (this.conn !== 'sync') this.setConn(this.queue.length ? 'off' : 'live');
     } catch (e) { if (offline(e)) this.setConn('off'); }
+    // Devoluciones (beta): solo quien puede registrar; la configuración se revisa al abrir y cada 10 minutos (no en cada aviso)
+    if (!this.readOnly && hasPerm(this.me, 'dev.register') && this.api.devConfig && (silent === 'boot' || !this._devAt || Date.now() - this._devAt > 600000)) { this._devAt = Date.now(); await refreshDev(this); if (!devOn(this) && this.tab === 'DEV') this.tab = 'HOY'; }
     // No redibujar si el transportista está usando un formulario: resultado de una parada, "+ AGREGAR PARADA" (#drvAdd), km o búsqueda.
     // Vale para los avisos en tiempo real/periódicos (silent = true) Y para el fin de la carga inicial ('boot'): antes, un aviso que
     // llegaba con "Agregar parada" abierto lo cerraba y borraba lo escrito (falla intermitente). Los datos ya quedaron actualizados;
@@ -250,6 +255,7 @@ export class DriverApp {
     if (op.kind === 'view') return this.api.markViewed(a.route);
     if (op.kind === 'start') return this.api.startRoute(a.route, a.km);
     if (op.kind === 'outcome') return this._sendOutcome(op);
+    if (op.kind === 'dev') return this.api.devRegister({ ...a.payload, op_id: op.op_id });   // Devoluciones (beta): el servidor ignora un op_id repetido
     if (op.kind === 'arrive') return this.api.arriveStop(a.stop, a.location, op.op_id)
     if (op.kind === 'locfinish') return this.api.finishInternalLocation(a.stop, a.location, op.op_id)   // V4.23 · TERMINÉ EN la ubicación
     if (op.kind === 'depot') return this.api.arriveDepot(a.route, a.location, op.op_id)                // V4.23 · LLEGUÉ A DIAMANTE
@@ -315,6 +321,9 @@ export class DriverApp {
     const unseen = this.routes.filter(r => !r.viewed_at).length;
     const cnt = document.querySelector('#drvBell .cnt'); if (cnt) { cnt.hidden = !unseen; cnt.textContent = unseen; }
     if (this.openId) return this.renderRoute(el);
+    const tabsHtml = '<div class="drv-tabs"><button type="button" data-t="HOY" class="' + (this.tab === 'HOY' ? 'on' : '') + '">HOY</button><button type="button" data-t="ANT" class="' + (this.tab === 'ANT' ? 'on' : '') + '">ANTERIORES</button>' +
+      (devOn(this) ? '<button type="button" data-t="DEV" class="' + (this.tab === 'DEV' ? 'on' : '') + '">DEVOLUCIONES</button>' : '') + '</div>';
+    if (this.tab === 'DEV' && devOn(this)) { renderDevTab(this, el, tabsHtml); el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { this.tab = b.dataset.t; this.devForm = null; this.render(); if (this.tab === 'DEV') refreshDev(this, true).then(() => this.tab === 'DEV' && !this.devForm && this.render()); }); return; }
     const today = day(new Date().toISOString());
     const q = (this.q || '').trim().toLowerCase();
     const list = this.routes.filter(r => this.tab === 'HOY' ? (day(r.published_at) === today || !['COMPLETADA', 'CANCELADA'].includes(r.operational_status)) : (day(r.published_at) !== today && ['COMPLETADA', 'CANCELADA'].includes(r.operational_status)))
@@ -323,12 +332,12 @@ export class DriverApp {
     el.innerHTML = (pkOffer ? '<div class="drv-pk"><span>Entrá más rápido con huella o Face ID.</span><button class="btn go" type="button" id="drvPk">ACTIVAR INGRESO RÁPIDO</button></div>' : '') + '<div class="drv-title">' + (this.readOnly ? 'HOJAS · SOLO LECTURA' : '' + (this.opts && this.opts.assignedOnly ? 'MIS RUTAS' : 'MIS HOJAS PUBLICADAS') + '') + '</div>' +
       (this.queue.length ? '<div class="drv-q">' + this.queue.length + ' cambio(s) guardados en el celular · se envían al volver la conexión</div>' : '') +
       '<input class="ed drv-search" id="drvSearch" placeholder="Buscar hoja o cliente" value="' + esc(this.q || '') + '">' +
-      '<div class="drv-tabs"><button type="button" data-t="HOY" class="' + (this.tab === 'HOY' ? 'on' : '') + '">HOY</button><button type="button" data-t="ANT" class="' + (this.tab === 'ANT' ? 'on' : '') + '">ANTERIORES</button></div>' +
+      tabsHtml +
       (list.length ? list.map(r => { const [b, c] = this.badge(r), bultos = r.stops.reduce((a, s) => a + (s.bultos || 0), 0);
         return '<div class="drv-card ' + c + '" data-r="' + r.id + '"><span class="drv-badge ' + c + '">' + b + '</span><b>HOJA ' + esc(r.number) + '</b><div class="drv-tp">' + esc(r.carrier_name || r.carrier_id) + '</div>' +
           '<div class="drv-m">' + new Date(r.published_at).toLocaleDateString('es-AR') + ' · ' + r.stops.length + ' ' + stopNoun(r, r.stops.length) + (bultos ? ' · ' + bultos + ' bultos' : '') + '</div><button class="btn go" type="button" data-open="' + r.id + '">' + (r.operational_status === 'EN_CURSO' ? 'CONTINUAR RECORRIDO' : 'VER HOJA') + '</button></div>'; }).join('')
         : '<p class="drv-empty">' + (this.tab === 'HOY' ? 'No tenés hojas publicadas hoy.' : 'Sin hojas anteriores.') + '</p>');
-    el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { this.tab = b.dataset.t; this.render(); });
+    el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { this.tab = b.dataset.t; this.render(); if (this.tab === 'DEV') refreshDev(this, true).then(() => this.tab === 'DEV' && !this.devForm && this.render()); });
     const sq = el.querySelector('#drvSearch'); sq.oninput = () => { this.q = sq.value; const pos = sq.selectionStart; this.render(); const n = document.getElementById('drvSearch'); n.focus(); n.setSelectionRange(pos, pos); };
     const pk = el.querySelector('#drvPk'); if (pk) pk.onclick = () => openAccount(this.api, this.me, this.onLogout);
     el.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => { this.openId = b.dataset.open; const r = this.routes.find(x => x.id === this.openId); if (!r.viewed_at && !this.readOnly) await this.act('view', { route: r.id }); this.render(); });
@@ -522,6 +531,7 @@ export class DriverApp {
       
       (o === 'ENTREGA_PARCIAL' ? '<input class="ed" data-f="txt" placeholder="Observación (obligatoria)">' : o !== 'ENTREGADO' ? '<input class="ed" data-f="txt" placeholder="Motivo (obligatorio)">' : '') +
       '<button class="btn dark" type="button" data-save>GUARDAR</button><span class="shiperr" hidden></span>';
+    const dev = devSection(this, form, r, st, o);   // Devoluciones (beta): solo con la beta encendida, en entregas a clientes
     const er = form.querySelector('.shiperr'), fail = t => { er.textContent = t; er.hidden = false;
       form.querySelectorAll('[data-ferr]').forEach(x => { x.hidden = true; x.textContent = ''; });
       const k = /CUIL|CUIT|DNI|DOC_TYPE|documento/i.test(t) ? 'cuil' : /email/i.test(t) ? 'email' : /nombre/i.test(t) ? 'recv' : null, fe = k && form.querySelector('[data-ferr="' + k + '"]');
@@ -586,10 +596,14 @@ export class DriverApp {
           if (t === 'CUIL' && !m) extra.evidence.cuil = n; }   // «cuil» SOLO para un CUIL válido (un CUIT nunca viaja como CUIL)
         if (mail) extra.evidence.email = mail;
       }
+      let devP = null;
+      if (dev) { const evd = extra.evidence; devP = dev.collect({ motivo: String(txt || '').trim() || null, client: evd ? { name: evd.receiver_name, doc: evd.receiver_doc || '', png_b64: evd.signature_png_b64, email: evd.email || null } : null });
+        if (typeof devP === 'string') return fail(devP); }
       ev.target.disabled = true;
       const loc = await this.locate(box); if (!loc) { ev.target.disabled = false; return; }
       extra.location = loc;
       const ok = await this.act('outcome', { route: r.id, stop: st.id, outcome: o, note: (o === 'ENTREGA_PARCIAL' || (task && o === 'ENTREGADO')) ? (String(txt || '').trim() || null) : null, reason: ['NO_ENTREGADO', 'REPROGRAMAR'].includes(o) ? txt : null, extra });
+      if (ok && devP) await this.act('dev', { route: r.id, payload: { ...devP, location: loc } });   // después del resultado (misma cola, mismo orden)
       if (!ok) ev.target.disabled = false;   // falló: se conservan nombre, email, CUIL y firma para reintentar
       else { try { sessionStorage.removeItem(draftKey); } catch (e) { } if (form._release) form._release(); }
       this.render();

@@ -27,6 +27,7 @@ export function roleNav(me) {
     ['#/informes', 'Informes'],
     hasPerm(me, 'comms.view') && ['#/comunicaciones', 'Comunicaciones'],
     ['#/autorizaciones', 'Autorizaciones comerciales'],
+    ['#/devoluciones', 'Devoluciones (beta)'],   // 18/12 · Admin la enciende y ve todo
     ['#/inspecciones', 'Inspecciones de vehículos'],   // V4.25
     ['#/auditoria', 'Auditoría'],
     ['#/usuarios', 'Usuarios y permisos'],
@@ -40,7 +41,8 @@ export function roleNav(me) {
     ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO'].includes(me.role) && ['#/inspecciones', 'Inspecciones'],   // V4.25
     (hasPerm(me, 'columns.view') || hasPerm(me, 'vehicle_mileage.view')) && ['#/config-operativa', 'Configuración operativa'],
     hasPerm(me, 'comms.view') && ['#/comunicaciones', 'Comunicaciones'],
-    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve')) && ['#/autorizaciones', 'Autorizaciones comerciales']].filter(Boolean);
+    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve')) && ['#/autorizaciones', 'Autorizaciones comerciales'],
+    devMenu(me)].filter(Boolean);
   return [
     ['#/dashboard', 'Dashboard'], ['#/nueva-hoja', 'Nueva hoja / Preparar hoja'], ['#/despacho', 'Despacho'], ['#/borradores', hasPerm(me, 'drafts.manage_all') ? 'Borradores de despacho' : 'Mis borradores'],
     (hasPerm(me, 'routes.view_all') || hasPerm(me, 'routes.view_team')) ? ['#/historial', 'Hojas publicadas'] : hasPerm(me, 'routes.view_own') && ['#/historial', 'Mis hojas publicadas'], ['#/notificaciones', 'Notificaciones'], canRequests(me) && ['#/solicitudes', 'Solicitudes'],
@@ -49,8 +51,11 @@ export function roleNav(me) {
     ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO'].includes(me.role) && ['#/inspecciones', 'Inspecciones'],   // V4.25
     hasPerm(me, 'columns.view') && ['#/config-operativa', 'Columnas predeterminadas'],
     hasPerm(me, 'comms.view') && ['#/comunicaciones', 'Comunicaciones'],
-    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve')) && ['#/autorizaciones', 'Autorizaciones comerciales']].filter(Boolean);
+    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve')) && ['#/autorizaciones', 'Autorizaciones comerciales'],
+    devMenu(me)].filter(Boolean);
 }
+// Devoluciones (beta): Depósito / Despacho la ve solo con la beta encendida (Administración siempre, para encenderla)
+const devMenu = me => hasPerm(me, 'dev.receive') && typeof window !== 'undefined' && window.OKD_DEV && window.OKD_DEV.enabled && ['#/devoluciones', 'Devoluciones'];
 export const ROUTE_OF = h => h.split('?')[0];
 const NAV_MATCH = (target, active) => {
   const t = String(target || ''), a = String(active || '');

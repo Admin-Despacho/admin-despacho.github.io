@@ -2,7 +2,7 @@
 // Edge Functions (Deno). La base de datos aplica las MISMAS reglas en SQL (migración Fase 1):
 // la pantalla nunca es la única defensa.
 
-export const ROLES = ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO', 'TRANSPORTISTA', 'TRANSPORTISTA_INTERNO', 'SOLO_LECTURA', 'COMERCIAL', 'ENCARGADO_COMERCIAL'];
+export const ROLES = ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO', 'TRANSPORTISTA', 'TRANSPORTISTA_INTERNO', 'SOLO_LECTURA', 'COMERCIAL', 'ENCARGADO_COMERCIAL', 'DEVOLUCIONES_MONTECASEROS'];
 export const ASSIGNABLE_ROLES = [...ROLES];
 
 export const ROLE_LABEL = {
@@ -13,7 +13,8 @@ export const ROLE_LABEL = {
   OPERARIO_DEPOSITO: 'Operario Depósito',
   TRANSPORTISTA: 'Transportista',
   TRANSPORTISTA_INTERNO: 'Transportista interno',
-  SOLO_LECTURA: 'Solo lectura'
+  SOLO_LECTURA: 'Solo lectura',
+  DEVOLUCIONES_MONTECASEROS: 'Devoluciones Montecaseros'   // 18/12 · beta: controla y confirma entregas parciales y devoluciones por falla
 };
 
 export const PERMISSIONS = [
@@ -38,14 +39,15 @@ export const PERMISSIONS = [
   'drafts.create', 'drafts.view_own', 'drafts.view_team', 'drafts.manage_team', 'drafts.manage_all',
   'requests.create', 'requests.view_team', 'requests.approve_team', 'requests.reject_team', 'requests.observe_team', 'requests.reassign',
   'users.assign_supervisor', 'users.manage_permissions', 'vehicles.view', 'vehicles.service_manage', 'backup.manage',
-  'com.request', 'com.approve', 'com.track', 'com.sources.upload', 'com.review', 'com.view_all'   // Autorizaciones comerciales
+  'com.request', 'com.approve', 'com.track', 'com.sources.upload', 'com.review', 'com.view_all',   // Autorizaciones comerciales
+  'dev.register', 'dev.receive', 'dev.control', 'dev.view_all', 'dev.manage'   // Devoluciones (beta 18/12): transportista · depósito · Montecaseros · Administración
 ];
 // Solo Admin General puede otorgarlos (mismo criterio que public.is_sensitive_permission)
 export const SENSITIVE_PERMISSIONS = ['users.manage', 'users.manage_permissions', 'users.assign_supervisor', 'settings.manage', 'credit_notes.manage', 'audit.view', 'backup.manage',
   'identity_docs.view', 'can_manage_commercial_transport_reports', 'routes.manage_all_drafts', 'columns.apply_global'];
 
 export const ROLE_PERMISSIONS = {
-  ADMIN: PERMISSIONS.filter(p => p !== 'routes.receive_internal' && p !== 'com.review'),   // 15/12: Administración INTERVIENE la revisión comercial; no es revisor   // la asignación de hojas se habilita a la persona, nunca por rol
+  ADMIN: PERMISSIONS.filter(p => p !== 'routes.receive_internal' && p !== 'com.review' && p !== 'dev.register'),   // devoluciones: Admin recibe, controla y ve todo; registrar es del transportista   // 15/12: Administración INTERVIENE la revisión comercial; no es revisor   // la asignación de hojas se habilita a la persona, nunca por rol
   // RC4.1: el Superior ve SU EQUIPO por defecto (routes.view_team); "todas las hojas" (routes.view_all) solo por permiso individual de Admin
   SUPERVISOR_DESPACHO: ['routes.create', 'routes.edit', 'routes.publish', 'routes.cancel', 'routes.assign', 'routes.reassign', 'routes.view_team', 'routes.view_own',
     'internal_routes.manage', 'locations.view', 'signatures.view', 'collections.manage', 'drafts.create', 'drafts.view_own', 'drafts.view_team', 'drafts.manage_team',
@@ -56,8 +58,11 @@ export const ROLE_PERMISSIONS = {
   TRANSPORTISTA_INTERNO: ['routes.view_assigned', 'internal_routes.use', 'deliveries.update', 'deliveries.capture_signature'],
   SOLO_LECTURA: ['routes.view_all'],
   COMERCIAL: ['com.request'],   // Autorizaciones comerciales: crea y consulta SUS solicitudes
-  ENCARGADO_COMERCIAL: ['com.request', 'com.view_all', 'com.review']   // consulta de todo el módulo + revisión comercial (sin configuración ni aprobación definitiva)
+  ENCARGADO_COMERCIAL: ['com.request', 'com.view_all', 'com.review'],   // consulta de todo el módulo + revisión comercial (sin configuración ni aprobación definitiva)
+  DEVOLUCIONES_MONTECASEROS: ['dev.control']   // 18/12 · beta: controla y confirma lo que llega a Montecaseros
 };
+// Devoluciones (beta): el transportista registra; Depósito / Despacho recibe los NO ENTREGADOS
+ROLE_PERMISSIONS.TRANSPORTISTA.push('dev.register'); ROLE_PERMISSIONS.TRANSPORTISTA_INTERNO.push('dev.register'); ROLE_PERMISSIONS.OPERARIO_DEPOSITO.push('dev.receive'); ROLE_PERMISSIONS.SUPERVISOR_DESPACHO.push('dev.receive');
 // Autorizaciones comerciales: trazabilidad para Despacho e ingesta de las cargas diarias (Operario)
 ROLE_PERMISSIONS.SUPERVISOR_DESPACHO.push('com.track'); ROLE_PERMISSIONS.OPERARIO_DEPOSITO.push('com.track', 'com.sources.upload');
 
@@ -69,8 +74,8 @@ export const MODULE_LABEL = { DESPACHO: 'Despacho general', MIS_HOJAS: 'Mis hoja
 export const MODULE_PERMISSIONS = {
   DESPACHO: ['routes.create', 'routes.publish', 'routes.assign', 'routes.view_all', 'internal_routes.manage', 'locations.view', 'signatures.view', 'routes.manage_all_drafts', 'collections.manage',
     'routes.edit', 'routes.cancel', 'routes.reassign', 'routes.view_team', 'routes.view_own', 'drafts.create', 'drafts.view_own', 'drafts.view_team', 'drafts.manage_team', 'drafts.manage_all',
-    'columns.view', 'vehicle_mileage.view', 'vehicle_mileage.enter', 'vehicles.view', 'requests.create'],
-  MIS_HOJAS: ['routes.view_assigned', 'deliveries.update', 'deliveries.capture_signature', 'internal_routes.use'],
+    'columns.view', 'vehicle_mileage.view', 'vehicle_mileage.enter', 'vehicles.view', 'requests.create', 'dev.receive'],
+  MIS_HOJAS: ['routes.view_assigned', 'deliveries.update', 'deliveries.capture_signature', 'internal_routes.use', 'dev.register'],
   USUARIOS: ['users.view', 'users.manage', 'users.assign_supervisor', 'users.manage_permissions'],
   INFORMES: ['can_view_commercial_transport_reports', 'can_manage_commercial_transport_reports'],
   APROBACIONES: ['can_approve_internal_route_changes', 'requests.view_team', 'requests.approve_team', 'requests.reject_team', 'requests.observe_team', 'requests.reassign'],

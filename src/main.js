@@ -72,6 +72,9 @@ async function loadLegacy() {
         throw e; } }, status: id => api.routeStatus(id), subscribe: cb => api.subscribe(cb) }
   };
   window.OKD_INDEX_ORDER_INVOICES = async (file, records) => {
+    // Devoluciones (beta): el mismo informe de pedidos alimenta el detalle de cada pedido, el catálogo y los clientes (no bloquea ni falla la carga)
+    if (window.OKD_DEV && window.OKD_DEV.enabled && window.OKD_DEV.can && window.OKD_DEV.can.import && api.devImportLines)
+      import('./online/dev-api.js').then(m => api.devImportLines(file.name, m.devOrdersFromRecords(records))).catch(e => console.warn('Devoluciones · informe:', e.message));
     if (api.mode !== 'online') { if (api.comIndexOrders) await api.comIndexOrders(records.map(order => ({ id: order.id, invoices: order.facturas, refac: order.refac || [] }))); return; }   // demo: = noc_import_orders
     const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
     const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -140,6 +143,8 @@ const MODULE_ROUTES = {
   // Autorizaciones comerciales (módulo separado): se carga SOLO al entrar; el servidor valida cada operación
   '#/autorizaciones': { ok: me => ['com.request', 'com.approve', 'com.track'].some(p => hasPerm(me, p)) || me.role === 'ADMIN', open: async me => { const [a, c] = await Promise.all([adminUi(), import('./online/com-ui.js')]); return c.openCom(api, me, a.frameFor); } },
   '#/comunicaciones': { ok: me => hasPerm(me, 'comms.view'), open: async me => { const [a, c] = await Promise.all([adminUi(), import('./online/comms-ui.js')]); return c.openComms(api, me, a.frameFor); } },
+  // Devoluciones (beta 18/12): Depósito / Despacho, Devoluciones Montecaseros y Administración; el servidor valida cada operación
+  '#/devoluciones': { ok: me => ['dev.receive', 'dev.control', 'dev.view_all', 'dev.manage'].some(p => hasPerm(me, p)), open: async me => { const [a, d] = await Promise.all([adminUi(), import('./online/dev-ui.js')]); return d.openDev(api, me, a.frameFor); } },
   '#/backup': { ok: me => hasPerm(me, 'settings.manage') || hasPerm(me, 'backup.manage'), open: async me => (await adminUi()).openBackup(api, me) },
   // transportistas: su pantalla sin panel (igual que antes). Usuario habilitado con "Permitir asignación de hojas de ruta":
   // la URL lo lleva a la vista Transportista (Mis rutas) con el selector; sin el permiso → 403 (y el servidor rechaza igual).
@@ -370,6 +375,8 @@ async function route() {
     if (location.hash !== '#/mis-rutas') history.replaceState(null, '', location.pathname + '#/mis-rutas');
     return;
   }
+  // Devoluciones (beta): Depósito / Montecaseros / Administración necesitan saber si está encendida (menú y carga del informe)
+  if (api.devConfig && ['dev.receive', 'dev.control', 'dev.view_all', 'dev.manage'].some(p => hasPerm(me, p))) window.OKD_DEV = await api.devConfig().catch(() => null);
   installHelp(me);   // Depósito, Administración, aprobación y Comercial (nunca Transportista ni la vista «Transportista»)
   if (hasPerm(me, 'routes.create')) {
     show('#operario');
@@ -398,6 +405,12 @@ async function route() {
     if (!location.hash && RC4_HOME(me)) location.hash = '#/dashboard';
   } else {
     show('#noPanel');
+    if (hasPerm(me, 'dev.control') && !hasPerm(me, 'routes.view_assigned') && !hasPerm(me, 'com.request') && !hasPerm(me, 'com.approve')) {   // Devoluciones Montecaseros: DIRECTO a Devoluciones
+      const chip = $('#np-who'); chip.innerHTML = esc(me.full_name) + ' · <b>' + esc(ROLE_LABEL[me.role] || me.role) + '</b>'; chip.onclick = () => openAccount(api, me, logout);
+      $('#np-logout').onclick = logout;
+      const { mountDevHome } = await import('./online/dev-ui.js'); await mountDevHome(api, me);
+      return;
+    }
     if ((hasPerm(me, 'com.request') || hasPerm(me, 'com.approve')) && !hasPerm(me, 'routes.view_assigned')) {   // Comercial / aprobador sin panel: DIRECTO a Autorizaciones (optimizado para celular)
       const chip = $('#np-who'); chip.innerHTML = esc(me.full_name) + ' · <b>' + esc(ROLE_LABEL[me.role] || me.role) + '</b>'; chip.onclick = () => openAccount(api, me, logout);
       $('#np-logout').onclick = logout;

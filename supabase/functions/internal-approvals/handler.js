@@ -2,6 +2,7 @@
 import { hasPerm } from './mail-legacy-rules.js';
 import { sendQueuedEmails } from '../_shared/internal-route.js';
 import { sendCustomerEmails } from '../_shared/customer-email.js';
+import { sendDevolucionEmails } from '../_shared/devolucion-mail.js';
 
 import { json, withCors } from '../_shared/http.js';
 /** deps: { cronSecret, getUserFromJwt, getProfile, store (ver sendQueuedEmails), provider, appUrl, inlineLogo (logo del Recibido Conforme por CID), getSettings, setSettings(s), audit } */
@@ -30,7 +31,11 @@ async function handleRaw(req, deps) {
   if (action === 'send_customer_queued' || action === 'retry_customer') {
     // Solo lectura no puede provocar envíos ni reintentos, aunque tenga routes.view_all.
     if (me && (me.role === 'SOLO_LECTURA' || !(hasPerm(me, 'settings.manage') || hasPerm(me, 'routes.view_all')))) return json(403, { error: 'Sin permiso.' });
-    return json(200, { results: await sendCustomerEmails({ store: deps.customerStore, provider: deps.provider, inlineLogo: deps.inlineLogo, onlyIds: action === 'retry_customer' ? body.job_ids : undefined }) });
+    const results = await sendCustomerEmails({ store: deps.customerStore, provider: deps.provider, inlineLogo: deps.inlineLogo, onlyIds: action === 'retry_customer' ? body.job_ids : undefined });
+    // Devoluciones (beta): su cola viaja con el envío automático de clientes (mismo proveedor, sin cron nuevo). Un reintento manual de clientes no la toca.
+    // Nunca afecta el envío de clientes: si la tabla todavía no existe (migración sin aplicar) o falla, se informa y se sigue.
+    if (action === 'send_customer_queued' && deps.devStore) { try { results.push(...await sendDevolucionEmails({ store: deps.devStore, provider: deps.provider, inlineLogo: deps.inlineLogo })); } catch (e) { results.push({ devoluciones: 'ERROR', error: String(e.message || e) }); } }
+    return json(200, { results });
   }
   // Email diario de PDFs de hojas (default 18:00 Mendoza): cola idempotente hoja+versión+destinatario; adjunta el PDF guardado
   if (action === 'send_sheet_emails') {

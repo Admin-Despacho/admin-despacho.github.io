@@ -1149,3 +1149,23 @@ body.vh-open{overflow:hidden}
   #accountModal .ac-dialog .body, #accountModal .ac-foot { overflow-wrap: anywhere; }
   #accountModal .ac-dialog .body .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
+/* 18/12 · Devoluciones (beta) en el celular del transportista */
+.drv-beta{display:inline-block;background:var(--cyan);color:var(--ink);font:700 10px var(--display);letter-spacing:.08em;border-radius:99px;padding:2px 7px;vertical-align:3px}
+.drv-dev{border:1.5px solid #dccdf1;background:#faf7fd;border-radius:12px;padding:10px 12px;margin:10px 0;display:flex;flex-direction:column;gap:8px}
+.drv-form.drv-dev{background:#fff;border-color:var(--line)}
+.drv-dev-h{display:flex;justify-content:space-between;align-items:center;gap:8px}.drv-dev-h b{font:700 12.5px var(--display);letter-spacing:.06em;color:#4f3a78}.drv-dev-h span{font:700 9.5px var(--display);letter-spacing:.08em;color:#7554aa;background:#efe7fa;border-radius:99px;padding:2px 7px}
+.drv-dev-note{color:var(--muted)}
+.drv-dev-items{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;background:#fff}
+.drv-dev-it{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:6px 8px;align-items:center;padding:9px 10px;border-top:1px solid var(--line)}.drv-dev-it:first-child{border-top:0}
+.drv-dev-it small{display:block;color:var(--muted);font-size:12px}.drv-dev-it select,.drv-dev-it input:not(.drv-dev-q),.drv-dev-it .linkbtn{grid-column:1/-1}
+.drv-dev-q{text-align:center;width:100%;min-width:0;box-sizing:border-box}
+.drv-dev-it>*{min-width:0}.drv-dev-add input{width:auto}
+.drv-dev-add{display:flex;gap:6px}.drv-dev-add input{flex:1;min-width:0}
+.drv-dev-chk{display:flex;gap:8px;align-items:center;font-size:14px}
+.sigbox[data-devsig]{flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:10px}
+.drv-dev-plus{width:100%;background:#7554aa;color:#fff;min-height:50px;font:700 13px var(--display);letter-spacing:.06em;border-radius:12px;margin-bottom:12px}.drv-dev-plus span{font-size:22px;margin-right:6px;vertical-align:-2px}
+.drv-dev-card.ok{border-left:4px solid var(--ok)}.drv-dev-card.bad{border-left:4px solid #b42318}.drv-dev-card.pend{border-left:4px solid #7554aa}
+.drv-form .drv-dev .ed{min-width:0;flex:none}.drv-form .drv-dev .drv-dev-add .ed{flex:1}.drv-form.drv-dev .ed{min-width:0}
+.drv-dev .drv-dev-it .ed,.drv-dev .drv-dev-add .ed{background:#fff;border:2px solid #9fb3bc;border-radius:12px;min-height:48px;padding:10px 12px;font-size:16px;color:#07151b;box-sizing:border-box}.drv-dev .drv-dev-it .ed:focus,.drv-dev .drv-dev-add .ed:focus{outline:none;border-color:#00b6c7}
+.drv-dev-warn{border-left:4px solid #E6A000;background:#fff8e6;border-radius:0 10px 10px 0;padding:8px 11px;font-size:13.5px}.drv-dev-warn b{display:block}
+.drv-dev-ord{display:flex;flex-direction:column;gap:8px;border-top:1px dashed #dccdf1;padding-top:8px}.drv-dev-ord:first-of-type{border-top:0;padding-top:0}.drv-dev-on{font:700 12.5px var(--display);color:#4f3a78;letter-spacing:.04em}.drv-dev-addbox{display:flex;flex-direction:column;gap:2px}

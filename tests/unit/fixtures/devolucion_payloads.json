@@ -1,0 +1,189 @@
+{
+ "CONSTANCIA": {
+  "kind": "CONSTANCIA",
+  "payload": {
+   "obs": null,
+   "kind": "PARCIAL",
+   "items": [
+    {
+     "qty": 5,
+     "rec": null,
+     "code": "QA-CAR-03",
+     "order": "00090002",
+     "manual": false,
+     "motivo": "Falla de fábrica",
+     "detalle": null,
+     "resultado": null,
+     "description": "CARGADOR QA 20W"
+    },
+    {
+     "qty": 1,
+     "rec": null,
+     "code": "QA-PB-06",
+     "order": "00090002",
+     "manual": false,
+     "motivo": "El cliente no lo pidió",
+     "detalle": null,
+     "resultado": null,
+     "description": "POWER BANK QA"
+    }
+   ],
+   "route": "QA-DEV-1",
+   "bultos": null,
+   "client": "CLIENTE DEV DOS QA",
+   "driver": "Transportista QA",
+   "firmas": [
+    {
+     "at": "2026-12-18T18:44:46.754262+00:00",
+     "rol": "CLIENTE",
+     "nombre": "Laura Cliente QA"
+    },
+    {
+     "at": "2026-12-18T18:44:46.754262+00:00",
+     "rol": "TRANSPORTISTA",
+     "nombre": "Transportista QA"
+    }
+   ],
+   "motivo": null,
+   "number": "DEV-000016",
+   "orders": [
+    "00090002"
+   ],
+   "rec_ok": null,
+   "status": "EN_CAMINO",
+   "invoices": [],
+   "closed_at": null,
+   "created_at": "2026-12-18T18:44:46.754262+00:00",
+   "rec_bultos": null
+  }
+ },
+ "ACEPTADA": {
+  "kind": "ACEPTADA",
+  "payload": {
+   "obs": null,
+   "kind": "PARCIAL",
+   "items": [
+    {
+     "qty": 5,
+     "rec": 5,
+     "code": "QA-CAR-03",
+     "order": "00090002",
+     "manual": false,
+     "motivo": "Falla de fábrica",
+     "detalle": null,
+     "resultado": "Falla confirmada",
+     "description": "CARGADOR QA 20W"
+    },
+    {
+     "qty": 1,
+     "rec": 1,
+     "code": "QA-PB-06",
+     "order": "00090002",
+     "manual": false,
+     "motivo": "El cliente no lo pidió",
+     "detalle": null,
+     "resultado": "Rechazo sin falla (vuelve a stock)",
+     "description": "POWER BANK QA"
+    }
+   ],
+   "route": "QA-DEV-1",
+   "bultos": null,
+   "client": "CLIENTE DEV DOS QA",
+   "driver": "Transportista QA",
+   "firmas": [
+    {
+     "at": "2026-12-18T18:44:46.754262+00:00",
+     "rol": "CLIENTE",
+     "nombre": "Laura Cliente QA"
+    },
+    {
+     "at": "2026-12-18T18:44:46.754262+00:00",
+     "rol": "TRANSPORTISTA",
+     "nombre": "Transportista QA"
+    },
+    {
+     "at": "2026-12-18T18:44:46.801771+00:00",
+     "rol": "CONTROL",
+     "nombre": "Montecaseros QA"
+    }
+   ],
+   "motivo": null,
+   "number": "DEV-000016",
+   "orders": [
+    "00090002"
+   ],
+   "rec_ok": null,
+   "status": "ACEPTADA",
+   "invoices": [],
+   "closed_at": "2026-12-18T18:44:46.801771+00:00",
+   "created_at": "2026-12-18T18:44:46.754262+00:00",
+   "rec_bultos": null
+  }
+ },
+ "DIFERENCIA": {
+  "kind": "DIFERENCIA",
+  "payload": {
+   "obs": "Faltan 2 templados",
+   "diff": [
+    [
+     "QA-TEM-02 · TEMPLADO QA A54",
+     50,
+     48,
+     -2
+    ]
+   ],
+   "kind": "NO_ENTREGADO",
+   "items": [
+    {
+     "qty": 30,
+     "rec": 30,
+     "code": "QA-FUN-01",
+     "order": "00090001",
+     "manual": false,
+     "motivo": null,
+     "detalle": null,
+     "resultado": null,
+     "description": "FUNDA QA IPHONE"
+    },
+    {
+     "qty": 50,
+     "rec": 48,
+     "code": "QA-TEM-02",
+     "order": "00090001",
+     "manual": false,
+     "motivo": null,
+     "detalle": null,
+     "resultado": null,
+     "description": "TEMPLADO QA A54"
+    }
+   ],
+   "route": "QA-DEV-1",
+   "bultos": 3,
+   "client": "CLIENTE DEV UNO QA",
+   "driver": "Transportista QA",
+   "firmas": [
+    {
+     "at": "2026-12-18T18:44:46.663867+00:00",
+     "rol": "TRANSPORTISTA",
+     "nombre": "Transportista QA"
+    },
+    {
+     "at": "2026-12-18T18:44:46.716129+00:00",
+     "rol": "DEPOSITO",
+     "nombre": "Operario QA"
+    }
+   ],
+   "motivo": "Cliente ausente",
+   "number": "DEV-000003",
+   "orders": [
+    "00090001"
+   ],
+   "rec_ok": true,
+   "status": "RECIBIDO_DIF",
+   "invoices": [],
+   "closed_at": "2026-12-18T18:44:46.716129+00:00",
+   "created_at": "2026-12-18T18:44:46.663867+00:00",
+   "rec_bultos": 3
+  }
+ }
+}

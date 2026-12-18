@@ -28,6 +28,11 @@ const customerStore = {
   async receiptFor(j: any) { return must(await admin.from('delivery_receipts').select('receipt_number, snapshot').eq('stop_id', j.stop_id).single()); },
   async updateJob(id: string, patch: any) { must(await admin.from('customer_email_jobs').update(patch).eq('id', id)); }
 };
+// Devoluciones (beta): correos de dev_email_jobs (pendientes o con error, hasta 10 intentos; con ids = reintento manual)
+const devStore = {
+  async listJobs(f: any) { let q = admin.from('dev_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); else q = q.lt('retry_count', 10); return must(await q.order('queued_at').limit(200)) as any[]; },
+  async updateJob(id: string, patch: any) { must(await admin.from('dev_email_jobs').update(patch).eq('id', id)); }
+};
 const sheetStore = {
   async listJobs() { return must(await admin.from('sheet_email_jobs').select('*').in('status', ['QUEUED', 'ERROR']).lt('retry_count', 5)) as any[]; },
   async pdfFor(j: any) { const p = must(await admin.from('route_pdfs').select('*').eq('route_id', j.route_id).eq('route_version', j.route_version).single()) as any;
@@ -74,7 +79,7 @@ const sendInspectionGmail = inspectionGmailSender({
 });
 const deps = {
   mailBatchLimit:()=>provider.batchLimit(),
-  cronSecret: Deno.env.get('CRON_SECRET') ?? '', appUrl: (Deno.env.get('APP_URL') ?? '').replace(/\/$/, ''), store, customerStore, sheetStore, inspStore, provider, sendInspectionGmail,
+  cronSecret: Deno.env.get('CRON_SECRET') ?? '', appUrl: (Deno.env.get('APP_URL') ?? '').replace(/\/$/, ''), store, customerStore, devStore, sheetStore, inspStore, provider, sendInspectionGmail,
   inlineLogo: inlineLogoFrom(logoModule),   // RC4.1: logo del Recibido Conforme embebido por CID (no depende de APP_URL)
   async sheetVia() { const r = must(await admin.from('notification_settings').select('sheet_email_via').eq('id', 'DEFAULT').single()) as any; return r && r.sheet_email_via || 'RESEND'; },
   async queueSheetEmails() { must(await admin.rpc('queue_sheet_emails', { p_day: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Mendoza' }).format(new Date()) })); },
