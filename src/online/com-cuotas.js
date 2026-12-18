@@ -1,6 +1,6 @@
 import { importeCuota } from './importe-cuota.js';
 // AUTORIZACIONES COMERCIALES · CUOTAS A COBRAR y COMPORTAMIENTO DE PAGO (16/12/2026). Mismo diseño del módulo (tarjetas, pestañas, píldoras).
-// Liviano: UNA consulta al abrir la pestaña (y al cambiar de mes o de alcance); sin actualización automática propia (la alarma ya consulta).
+// Liviano: Cuotas y ajustes al abrir la pestaña (y al cambiar de mes o de alcance); sin actualización automática propia (la alarma ya consulta).
 // El servidor valida TODO (quién ve, quién actúa, importes, fechas, recibo en el almacenamiento privado).
 import { arToday } from './com-cuotas-api.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -62,7 +62,7 @@ export async function vCuotas(m, ctx) {
   if (!S.month) S.month = today0.slice(0, 7);
   const from = addD(S.month + '-01', -35), to = addD(S.month + '-01', 70);
   m.innerHTML = '<p class="micro">Cargando cuotas…</p>';
-  const data = await api.comCuotas(S.scope, from, to);
+  const [data, ajustes] = await Promise.all([api.comCuotas(S.scope, from, to),api.comCuotaAjustes ? api.comCuotaAjustes().catch(() => null) : Promise.resolve([])]);
   if (ctx.dead()) return;
   const st = data.settings, today = data.today, now = data.now, L = data.items, E = c => estadoCuota(c, today, st.notice_days);
   const T = (st.ring_times || []).slice().sort().map(x => x.replace(/^0/, '')).join(' y ');
@@ -96,6 +96,26 @@ export async function vCuotas(m, ctx) {
   m.querySelectorAll('[data-cq-day]').forEach(b => b.onclick = () => { S.sel = S.sel === b.dataset.cqDay ? null : b.dataset.cqDay; S.filtro = S.sel ? 'dia' : 'hoy'; again(); });
   m.querySelectorAll('[data-cq-f]').forEach(b => b.onclick = () => { S.filtro = b.dataset.cqF; if (S.filtro !== 'dia') S.sel = null; again(); });
   const byId = id => L.find(c => c.id === id);
+  if (api.comCuotaAjustes) {
+    const rows = ajustes || [], pending = rows.filter(a=>a.estado==='PENDIENTE');
+    const row = a => '<article class="cq-card"><b>' + esc(a.cliente) + ' · ' + esc(a.numero) + ' · cuota ' + a.n + '/' + a.total + '</b><div class="cq-meta">Factura ' + esc(a.factura) + ' · ' + esc(a.nombre) + ' · ' + esc(dmy(a.fecha.slice(0,10))) + '</div><p>' + pesos(a.anterior) + ' → <b>' + pesos(a.nuevo) + '</b> · ' + esc(a.estado) + '</p>' +
+      (a.decisor ? '<p>Administración · ' + esc(a.decisor) + '</p>' : '') + (a.motivo ? '<p>' + esc(a.motivo) + '</p>' : '') +
+      (data.can_admin && a.estado==='PENDIENTE' ? '<button class="btn success" data-adjust="'+esc(a.id)+'">Revisar solicitud</button>' : '') + '</article>';
+    const history = rows.filter(a=>a.estado!=='PENDIENTE');
+    const panel = document.createElement('section');
+    panel.innerHTML = ajustes === null ? '<p class="cq-warn">No se pudieron consultar los cambios de cuota. Volvé a abrir la pestaña.</p>' :
+      (pending.length ? '<h2>Cambios de cuota pendientes ('+pending.length+')</h2>'+pending.map(row).join('') : '') +
+      (history.length ? '<details><summary>Resoluciones de cuotas · últimos 30 días</summary>'+history.map(row).join('')+'</details>' : '');
+    m.firstElementChild.after(panel);
+    panel.querySelectorAll('[data-adjust]').forEach(b=>b.onclick=()=>ajusteModal(ctx,null,pending.find(a=>a.id===b.dataset.adjust),again));
+    if (ajustes) m.querySelectorAll('[data-cq-rec]').forEach(b=>{
+      const c=byId(b.dataset.cqRec);
+      if (!c || !c.can_act || c.status!=='PENDIENTE') return;
+      const btn=document.createElement('button'); btn.className='btn outline'; btn.type='button';
+      btn.disabled=pending.some(a=>a.cuota===c.id); btn.textContent=btn.disabled?'Cambio pendiente de Administración':'Modificar importe de cuota';
+      btn.onclick=()=>ajusteModal(ctx,c,null,again); b.after(btn);
+    });
+  }
   m.querySelectorAll('[data-cq-rec]').forEach(b => b.onclick = () => modalRecibo(ctx, byId(b.dataset.cqRec), today, again));
   m.querySelectorAll('[data-cq-pro]').forEach(b => b.onclick = () => modalProrroga(ctx, byId(b.dataset.cqPro), today, st, again));
   m.querySelectorAll('[data-cq-ver]').forEach(b => b.onclick = async () => { try { const u = await api.comCuotaReceiptUrl(b.dataset.cqVer); window.open(u, '_blank', 'noopener'); } catch (e) { toast(errMsg(e), true); } });
@@ -268,4 +288,38 @@ export async function vPagos(m, ctx) {
     const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'comportamiento_de_pago_' + today + '.csv'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   };
+}
+
+function ajusteModal(ctx, c, a, again) {
+  const decision = !!a;
+  const host = modal(ctx, '<h2>' + (decision ? 'Revisar cambio de cuota' : 'Modificar importe de cuota') + '</h2>' +
+    '<p><b>' + esc(decision ? a.cliente : c.client) + '</b> · ' + esc(decision ? a.numero : c.number) + ' · Cuota ' + (decision ? a.n : c.n) + '</p>' +
+    '<p>Importe vigente <b>' + pesos(decision ? a.anterior : c.amount) + '</b> · Abonado ' + pesos(decision ? a.abonado : c.paid) + '</p>' +
+    (decision ? '<p>Factura <b>' + esc(a.factura) + '</b> · Solicitó ' + esc(a.nombre) + '</p><p>Nuevo importe <b>' + pesos(a.nuevo) + '</b> · Quedaría pendiente ' + pesos(a.nuevo-a.abonado) + '</p><label class="field"><span>Motivo (obligatorio para rechazar)</span><textarea class="input" maxlength="500" data-reason></textarea></label>'
+      : '<label class="field"><span>Número de factura</span><input class="input" data-inv maxlength="64" placeholder="0020-00002503"></label><label class="field"><span>Nuevo importe total de esta cuota en pesos</span><input class="input" inputmode="decimal" data-new></label><p class="micro" data-preview></p><p>El importe actual sigue vigente hasta que Administración apruebe la reducción.</p>') +
+    '<p class="cq-warn" role="alert" data-msg></p><div class="cq-acc"><button class="btn outline" data-cancel>Cancelar</button>' +
+    (decision ? '<button class="btn outline" data-do="RECHAZAR">Rechazar</button><button class="btn success" data-do="APROBAR">Aprobar cambio</button>' :
+    '<button class="btn success" data-do="SOLICITAR">Enviar a Administración</button>') + '</div>');
+  const find = k => host.querySelector(k), msg = t => { find('[data-msg]').textContent = t; };
+  find('[data-cancel]').onclick = () => { host.innerHTML = ''; };
+  if (!decision) find('[data-new]').oninput = ev => {
+    const v = importeCuota(ev.target.value);
+    find('[data-preview]').textContent = v > c.paid && v < c.amount ? 'Saldo si se aprueba · ' + pesos(v-c.paid) : 'Debe superar lo abonado y ser menor al importe vigente.';
+  };
+  host.querySelectorAll('[data-do]').forEach(b => b.onclick = async () => {
+    const p = {p_id:decision ? a.id : c.id,p_accion:b.dataset.do};
+    if (decision) {
+      p.p_motivo = find('[data-reason]').value.trim();
+      if (!p.p_motivo && p.p_accion === 'RECHAZAR') return msg('Indicá el motivo del rechazo.');
+    } else {
+      p.p_version = c.version; p.p_factura = find('[data-inv]').value.trim(); p.p_importe = importeCuota(find('[data-new]').value);
+      if (!/[1-9]/.test(p.p_factura)) return msg('Ingresá el número de factura.');
+      if (!(p.p_importe > c.paid && p.p_importe < c.amount)) return msg('Revisá el nuevo importe de la cuota.');
+    }
+    host.querySelectorAll('button').forEach(x => x.disabled = true);
+    try {
+      const r = await ctx.api.comCuotaAjustar(p);
+      host.innerHTML = ''; ctx.toast(decision ? 'Cambio de cuota · ' + r.estado : 'Solicitud enviada a Administración.'); again();
+    } catch(e) { msg(errMsg(e)); host.querySelectorAll('button').forEach(x => x.disabled = false); }
+  });
 }
