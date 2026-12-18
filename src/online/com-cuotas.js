@@ -1,6 +1,6 @@
 import { importeCuota } from './importe-cuota.js';
 // AUTORIZACIONES COMERCIALES · CUOTAS A COBRAR y COMPORTAMIENTO DE PAGO (16/12/2026). Mismo diseño del módulo (tarjetas, pestañas, píldoras).
-// Liviano: Cuotas y ajustes al abrir la pestaña (y al cambiar de mes o de alcance); sin actualización automática propia (la alarma ya consulta).
+// Liviano: UNA consulta al abrir la pestaña (y al cambiar de mes o de alcance); sin actualización automática propia (la alarma ya consulta).
 // El servidor valida TODO (quién ve, quién actúa, importes, fechas, recibo en el almacenamiento privado).
 import { arToday } from './com-cuotas-api.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -113,7 +113,7 @@ export async function vCuotas(m, ctx) {
       if (!c || !c.can_act || c.status!=='PENDIENTE') return;
       const btn=document.createElement('button'); btn.className='btn outline'; btn.type='button';
       btn.disabled=pending.some(a=>a.cuota===c.id); btn.textContent=btn.disabled?'Cambio pendiente de Administración':'Modificar importe de cuota';
-      btn.onclick=()=>ajusteModal(ctx,c,null,again); b.after(btn);
+      btn.onclick=()=>ajusteModal(ctx,c,null,again,data.can_admin); b.after(btn);
     });
   }
   m.querySelectorAll('[data-cq-rec]').forEach(b => b.onclick = () => modalRecibo(ctx, byId(b.dataset.cqRec), today, again));
@@ -290,16 +290,16 @@ export async function vPagos(m, ctx) {
   };
 }
 
-function ajusteModal(ctx, c, a, again) {
+function ajusteModal(ctx, c, a, again, directo = false) {
   const decision = !!a;
   const host = modal(ctx, '<h2>' + (decision ? 'Revisar cambio de cuota' : 'Modificar importe de cuota') + '</h2>' +
     '<p><b>' + esc(decision ? a.cliente : c.client) + '</b> · ' + esc(decision ? a.numero : c.number) + ' · Cuota ' + (decision ? a.n : c.n) + '</p>' +
     '<p>Importe vigente <b>' + pesos(decision ? a.anterior : c.amount) + '</b> · Abonado ' + pesos(decision ? a.abonado : c.paid) + '</p>' +
     (decision ? '<p>Factura <b>' + esc(a.factura) + '</b> · Solicitó ' + esc(a.nombre) + '</p><p>Nuevo importe <b>' + pesos(a.nuevo) + '</b> · Quedaría pendiente ' + pesos(a.nuevo-a.abonado) + '</p><label class="field"><span>Motivo (obligatorio para rechazar)</span><textarea class="input" maxlength="500" data-reason></textarea></label>'
-      : '<label class="field"><span>Número de factura</span><input class="input" data-inv maxlength="64" placeholder="0020-00002503"></label><label class="field"><span>Nuevo importe total de esta cuota en pesos</span><input class="input" inputmode="decimal" data-new></label><p class="micro" data-preview></p><p>El importe actual sigue vigente hasta que Administración apruebe la reducción.</p>') +
+      : '<label class="field"><span>Número de factura</span><input class="input" data-inv maxlength="64" placeholder="0020-00002503"></label><label class="field"><span>Nuevo importe total de esta cuota en pesos</span><input class="input" inputmode="decimal" data-new></label><p class="micro" data-preview></p><p>' + (directo ? 'Como Administrador General, vas a aprobar y aplicar el cambio al confirmar. El cobro se registra por separado.' : 'El importe actual sigue vigente hasta que Administración apruebe la reducción.') + '</p>') +
     '<p class="cq-warn" role="alert" data-msg></p><div class="cq-acc"><button class="btn outline" data-cancel>Cancelar</button>' +
     (decision ? '<button class="btn outline" data-do="RECHAZAR">Rechazar</button><button class="btn success" data-do="APROBAR">Aprobar cambio</button>' :
-    '<button class="btn success" data-do="SOLICITAR">Enviar a Administración</button>') + '</div>');
+    '<button class="btn success" data-do="SOLICITAR">' + (directo ? 'Aprobar y aplicar' : 'Enviar a Administración') + '</button>') + '</div>');
   const find = k => host.querySelector(k), msg = t => { find('[data-msg]').textContent = t; };
   find('[data-cancel]').onclick = () => { host.innerHTML = ''; };
   if (!decision) find('[data-new]').oninput = ev => {
@@ -319,7 +319,7 @@ function ajusteModal(ctx, c, a, again) {
     host.querySelectorAll('button').forEach(x => x.disabled = true);
     try {
       const r = await ctx.api.comCuotaAjustar(p);
-      host.innerHTML = ''; ctx.toast(decision ? 'Cambio de cuota · ' + r.estado : 'Solicitud enviada a Administración.'); again();
+      host.innerHTML = ''; ctx.toast(r.estado === 'APROBADO' ? 'Cambio aprobado. Importe de cuota actualizado.' : decision ? 'Cambio de cuota · ' + r.estado : 'Solicitud enviada a Administración.'); again();
     } catch(e) { msg(errMsg(e)); host.querySelectorAll('button').forEach(x => x.disabled = false); }
   });
 }
