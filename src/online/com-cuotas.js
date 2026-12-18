@@ -42,7 +42,7 @@ const leer = blob => new Promise((ok, no) => { const r = new FileReader(); r.onl
 export async function prepararRecibo(file) {
   if (!file) throw new Error('Elegí la foto o el PDF del recibo.');
   if (file.type === 'application/pdf') { if (file.size > 2 * 1048576) throw new Error('El PDF supera 2 MB. Sacale una foto al recibo.'); return { blob: file, mime: 'application/pdf', size: file.size, sha256: await sha256(file), name: file.name, original: file.size }; }
-  if (!/^image\//.test(file.type)) throw new Error('El recibo tiene que ser una foto (JPG, PNG) o un PDF.');
+  if (!/^image\//.test(file.type)) throw new Error('El recibo tiene que ser una imagen (JPG, PNG o WebP) o un PDF.');
   let img; try { img = await createImageBitmap(file); } catch (e) { img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('No se pudo leer la foto.')); i.src = URL.createObjectURL(file); }); }
   let lado = 1600, q = 0.72, blob = null;
   for (let k = 0; k < 4; k++) {
@@ -171,7 +171,7 @@ function modal(ctx, html) { const host = ctx.modal(); host.innerHTML = '<div cla
 function modalRecibo(ctx, c, today, again) {
   const host = modal(ctx, '<div class="sectionhead"><h2>Subir recibo y marcar cobrada</h2></div><p class="micro">' + esc(c.client) + ' · cuota ' + c.n + '/' + c.of_n + ' · saldo ' + pesos(c.pending) + ' · vence ' + esc(dmy(c.due)) + '</p>' +
     '<label class="field"><span>Recibo o comprobante de transferencia</span><label class="cq-drop" data-cq-drop><input type="file" accept="image/*,application/pdf" capture="environment" data-cq-file hidden>' +
-      '<b>📷 Sacar foto o elegir archivo</b><span class="micro">JPG, PNG o PDF · la foto se achica sola antes de subirla</span></label></label>' +
+      '<b>Arrastrá el comprobante acá o tocá para elegirlo</b><span class="micro">JPG, PNG, WebP o PDF · También podés pegar una captura con Ctrl + V</span></label></label>' +
     '<div class="cq-2"><label class="field"><span>Fecha de cobro</span><input class="input" type="date" data-cq-fecha value="' + today + '" max="' + today + '"></label>' +
       '<label class="field"><span>Medio</span><select data-cq-medio>' + MEDIOS.map(([k, l]) => '<option value="' + k + '">' + l + '</option>').join('') + '</select></label></div>' +
     '<label class="field"><span>Importe cobrado</span><input class="input" inputmode="decimal" data-cq-imp value="' + esc(Number(c.pending).toLocaleString('es-AR', { minimumFractionDigits: 2 })) + '"></label><div class="micro" data-cq-parc></div>' +
@@ -181,10 +181,31 @@ function modalRecibo(ctx, c, today, again) {
   const num = importeCuota;
   const parc = () => { const v = num($('[data-cq-imp]').value); $('[data-cq-parc]').innerHTML = v > 0 && v < c.pending - 0.004 ? '<b class="cq-warn">Pago parcial: queda pendiente ' + pesos(c.pending - v) + ' y la alarma sigue por ese saldo.</b>' : ''; };
   $('[data-cq-imp]').oninput = parc;
-  $('[data-cq-file]').onchange = async ev => { const f = ev.target.files && ev.target.files[0]; err(''); $('[data-cq-drop]').classList.remove('ok');
-    try { $('[data-cq-drop] b').textContent = 'Preparando…'; file = await prepararRecibo(f); $('[data-cq-drop]').classList.add('ok');
-      $('[data-cq-drop] b').textContent = '✓ ' + (f.name || 'recibo'); $('[data-cq-drop] .micro').textContent = file.mime === 'application/pdf' ? 'PDF · ' + Math.round(file.size / 1024) + ' KB' : 'Foto achicada: ' + Math.round(file.original / 1024) + ' KB → ' + Math.round(file.size / 1024) + ' KB · tocá para cambiarla'; }
-    catch (e) { file = null; $('[data-cq-drop] b').textContent = '📷 Sacar foto o elegir archivo'; err(errMsg(e)); } };
+  const zone = $('[data-cq-drop]'), input = $('[data-cq-file]'), save = $('[data-cq-ok]'), panel = zone.closest('.modalbg');
+  const title = zone.querySelector('b'), note = zone.querySelector('.micro'), initial = title.textContent, help = note.textContent;
+  zone.tabIndex = -1; zone.focus({ preventScroll: true });
+  let revision = 0, saving = false;
+  async function attach(files) {
+    if (saving) return;
+    const ticket = ++revision;
+    file = null; save.disabled = true; err(''); zone.classList.remove('ok');
+    title.textContent = 'Preparando…'; note.textContent = help;
+    try {
+      if (files.length !== 1) throw new Error(files.length ? 'Adjuntá un solo comprobante.' : 'Arrastrá el archivo de la imagen o PDF, no un enlace.');
+      const f = files[0], ready = await prepararRecibo(f);
+      if (ticket !== revision || !zone.isConnected) return;
+      file = ready; zone.classList.add('ok');
+      title.textContent = '✓ ' + (f.name || 'Recibo');
+      note.textContent = (file.mime === 'application/pdf' ? 'PDF' : 'Imagen') + ' · ' + Math.max(1, Math.round(file.size / 1024)) + ' KB · Listo para guardar. Podés reemplazarlo.';
+    } catch (e) {
+      if (ticket === revision && zone.isConnected) { title.textContent = initial; err(errMsg(e)); }
+    } finally { if (ticket === revision && !saving) save.disabled = false; }
+  }
+  input.onchange = () => { const files = Array.from(input.files || []); input.value = ''; if (files.length) attach(files); };
+  panel.ondragover = ev => { ev.preventDefault(); if (!saving) { ev.dataTransfer.dropEffect = 'copy'; zone.style.outline = '3px dashed #009eaa'; } };
+  panel.ondragleave = ev => { if (!panel.contains(ev.relatedTarget)) zone.style.outline = ''; };
+  panel.ondrop = ev => { ev.preventDefault(); ev.stopPropagation(); zone.style.outline = ''; attach(Array.from(ev.dataTransfer.files)); };
+  panel.onpaste = ev => { const files = Array.from(ev.clipboardData?.files || []); if (files.length) { ev.preventDefault(); attach(files); } };
   $('[data-close]').onclick = () => { host.innerHTML = ''; };
   const opId = (crypto.randomUUID ? crypto.randomUUID() : 'op-' + Date.now() + '-' + Math.random().toString(36).slice(2));
   $('[data-cq-ok]').onclick = async () => {
@@ -192,10 +213,10 @@ function modalRecibo(ctx, c, today, again) {
     if (!(amount > 0)) return err('Ingresá un importe válido mayor a cero, por ejemplo 227.082,50 o 227082.50.');
     if (amount > Number(c.pending)) return err('El importe supera el saldo de la cuota de ' + pesos(c.pending) + '.');
     if (!file) return err('Subí la foto o el PDF del recibo para marcarla como cobrada.');
-    const b = $('[data-cq-ok]'); b.disabled = true; err('');
+    const b = $('[data-cq-ok]'); saving = true; b.disabled = true; err('');
     try { const r = await ctx.api.comCuotaCobro(c, file, { amount, paid_on: $('[data-cq-fecha]').value, method: $('[data-cq-medio]').value, comment: $('[data-cq-com]').value, op_id: opId });
       host.innerHTML = ''; ctx.toast(r.status === 'COBRADA' ? '✓ Cobro guardado con su recibo. La alarma de esta cuota se apagó.' : 'Pago parcial guardado con su recibo. La cuota sigue por ' + pesos(r.pending) + '.'); again(); }
-    catch (e) { b.disabled = false; err(errMsg(e)); }
+    catch (e) { saving = false; b.disabled = false; err(errMsg(e)); }
   };
 }
 function modalProrroga(ctx, c, today, st, again) {
