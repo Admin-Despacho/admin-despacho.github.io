@@ -1,3 +1,4 @@
+import { importeCuota } from './importe-cuota.js';
 // AUTORIZACIONES COMERCIALES · CUOTAS A COBRAR y COMPORTAMIENTO DE PAGO (16/12/2026). Mismo diseño del módulo (tarjetas, pestañas, píldoras).
 // Liviano: UNA consulta al abrir la pestaña (y al cambiar de mes o de alcance); sin actualización automática propia (la alarma ya consulta).
 // El servidor valida TODO (quién ve, quién actúa, importes, fechas, recibo en el almacenamiento privado).
@@ -157,7 +158,7 @@ function modalRecibo(ctx, c, today, again) {
     '<label class="field"><span>Comentario (opcional)</span><textarea rows="2" maxlength="500" data-cq-com placeholder="Ej.: transferencia Banco Nación, recibo 0001-00004521"></textarea></label>' +
     '<div class="note warn" data-cq-err hidden></div><div class="cq-acc end"><button type="button" class="btn outline" data-close>Cancelar</button><button type="button" class="btn success" data-cq-ok>✓ Guardar cobro</button></div>');
   let file = null; const $ = s => host.querySelector(s), err = t => { const e = $('[data-cq-err]'); e.hidden = !t; e.textContent = t || ''; };
-  const num = v => Number(String(v).replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, '')) || 0;
+  const num = importeCuota;
   const parc = () => { const v = num($('[data-cq-imp]').value); $('[data-cq-parc]').innerHTML = v > 0 && v < c.pending - 0.004 ? '<b class="cq-warn">Pago parcial: queda pendiente ' + pesos(c.pending - v) + ' y la alarma sigue por ese saldo.</b>' : ''; };
   $('[data-cq-imp]').oninput = parc;
   $('[data-cq-file]').onchange = async ev => { const f = ev.target.files && ev.target.files[0]; err(''); $('[data-cq-drop]').classList.remove('ok');
@@ -167,9 +168,12 @@ function modalRecibo(ctx, c, today, again) {
   $('[data-close]').onclick = () => { host.innerHTML = ''; };
   const opId = (crypto.randomUUID ? crypto.randomUUID() : 'op-' + Date.now() + '-' + Math.random().toString(36).slice(2));
   $('[data-cq-ok]').onclick = async () => {
+    const amount = num($('[data-cq-imp]').value);
+    if (!(amount > 0)) return err('Ingresá un importe válido mayor a cero, por ejemplo 227.082,50 o 227082.50.');
+    if (amount > Number(c.pending)) return err('El importe supera el saldo de la cuota de ' + pesos(c.pending) + '.');
     if (!file) return err('Subí la foto o el PDF del recibo para marcarla como cobrada.');
     const b = $('[data-cq-ok]'); b.disabled = true; err('');
-    try { const r = await ctx.api.comCuotaCobro(c, file, { amount: num($('[data-cq-imp]').value), paid_on: $('[data-cq-fecha]').value, method: $('[data-cq-medio]').value, comment: $('[data-cq-com]').value, op_id: opId });
+    try { const r = await ctx.api.comCuotaCobro(c, file, { amount, paid_on: $('[data-cq-fecha]').value, method: $('[data-cq-medio]').value, comment: $('[data-cq-com]').value, op_id: opId });
       host.innerHTML = ''; ctx.toast(r.status === 'COBRADA' ? '✓ Cobro guardado con su recibo. La alarma de esta cuota se apagó.' : 'Pago parcial guardado con su recibo. La cuota sigue por ' + pesos(r.pending) + '.'); again(); }
     catch (e) { b.disabled = false; err(errMsg(e)); }
   };
