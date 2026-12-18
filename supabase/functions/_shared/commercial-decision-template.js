@@ -76,7 +76,7 @@ const sched = t => Array.isArray(t?.schedule) ? t.schedule : [];
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 // Campos de condiciones según el TIPO. Solo lo registrado; «Pago único» cuando hay UNA cuota (deriva sin ambigüedad del dato).
-function termRows(kind, t) {
+function termRows(kind, t, rate) {
   t = t || {};
   if (kind === 'ECHEQ') return [
     ['Importe del e-cheq', money(t.amount)],
@@ -88,6 +88,8 @@ function termRows(kind, t) {
   const s = sched(t), k = has(t.installments) ? Number(t.installments) : (s.length || null);
   return [
     ['Importe solicitado', money(t.amount)],
+    ...(kind === 'FINANCIACION' && Number.isFinite(+rate) && +rate > 0 && has(t.amount) && Number.isFinite(+t.amount)
+      ? [['Equivalente en USD', money(Math.round((+t.amount / +rate + Number.EPSILON) * 100) / 100).replace('$ ', 'USD ')]] : []),
     ['Cantidad de cuotas', has(k) ? String(k) : NR],
     ['Frecuencia', has(t.frequency) ? (FREQ[t.frequency] || oneLine(t.frequency)) : k === 1 ? 'Pago único' : NR],
     ['Primer vencimiento', has(t.first_due) ? day(t.first_due) : s.length ? day(s[0].due) : NR],
@@ -109,8 +111,8 @@ function calendarHtml(title, t) {
 }
 const box = (title, body, st) => '<div style="background:' + st.bg + ';padding:16px;border-radius:8px;margin-top:16px;color:' + st.box + ';font-size:14px;line-height:1.6;overflow-wrap:anywhere;word-break:break-word"><b style="color:' + st.fg + '">' + esc(title) + '</b><br>' + body + '</div>';
 const softBox = (title, body) => '<div style="background:' + SOFT + ';padding:16px;border-radius:8px;margin-top:18px;font-size:14px;line-height:1.55;overflow-wrap:anywhere;word-break:break-word"><b>' + esc(title) + '</b><br>' + body + '</div>';
-function compareHtml(kind, cmp, st) {
-  const a = termRows(kind, cmp.left), b = termRows(kind, cmp.right), keys = [...new Set([...a, ...b].map(r => r[0]))];
+function compareHtml(kind, cmp, st, rate) {
+  const a = termRows(kind, cmp.left, rate), b = termRows(kind, cmp.right, rate), keys = [...new Set([...a, ...b].map(r => r[0]))];
   const get = (rows, k) => (rows.find(r => r[0] === k) || [k, '—'])[1];
   return H2(cmp.title) + '<table role="presentation" width="100%" cellspacing="0" cellpadding="7" style="font-size:13px;border-collapse:collapse;line-height:1.4">' +
     '<tr style="background:' + SOFT + '" bgcolor="' + SOFT + '"><th align="left" width="34%"></th><th align="right" width="33%">' + esc(cmp.leftLabel) + '</th><th align="right" width="33%" style="color:' + st.fg + '">' + esc(cmp.rightLabel) + '</th></tr>' +
@@ -132,7 +134,8 @@ export function buildModel(payload) {
     ['Número de autorización', oneLine(q.number)], ['Tipo de solicitud', KIND[kind] || oneLine(kind)], ['Fecha y hora de creación', stamp(q.created_at)],
     ['Cliente', client], ['CUIT', has(q.client_cuit) ? oneLine(q.client_cuit) : NR], ['Número de pedido', has(q.order_ref) ? oneLine(q.order_ref) : NR], place,
     ['Comercial solicitante', person(q.requester)], ['Responsable de aprobación', person(q.approver)],
-    ...termRows(kind, orig),
+    ...termRows(kind, orig, q.usd_ars),
+    ...(kind === 'FINANCIACION' && Number.isFinite(+q.usd_ars) && +q.usd_ars > 0 ? [['Tipo de cambio de la solicitud', '1 USD = ' + money(q.usd_ars)]] : []),
   ];
   // Condiciones del evento: nunca reemplazan a las originales; se muestran al lado.
   let cmp = null;
@@ -213,7 +216,7 @@ export function renderDecisionMail(payload, { sampleBanner = '' } = {}) {
     H2(m.isNew ? 'Datos de la solicitud' : 'Datos de la solicitud original') + kv(m.data) +
     (m.showOrigCalendar ? calendarHtml('Calendario de pagos solicitado', m.orig) : '') +
     softBox('Observaciones del comercial', m.notes ? multi(m.notes) : 'Sin observaciones registradas.') +
-    (m.cmp ? compareHtml(m.kind, m.cmp, st) : '') +
+    (m.cmp ? compareHtml(m.kind, m.cmp, st, m.q.usd_ars) : '') +
     (m.corrected ? softBox('Condiciones corregidas en la revisión comercial', 'Los datos de este correo son los VIGENTES: el comercial corrigió la solicitud a pedido de la revisión comercial.') : '') +
     (m.isNew ? (m.revBlock ? '<h2 style="font-size:19px;margin-top:26px;border-bottom:1px solid ' + LINE + ';padding-bottom:10px">Revisión comercial</h2>' + kv(m.resolution) +
       (m.reason ? box(m.reasonTitle, multi(m.reason), st) : '') : '') + box('PENDIENTE DE APROBACIÓN', 'Esta solicitud todavía no se encuentra autorizada.', st) + '<div style="height:16px;line-height:16px">&nbsp;</div>' :
@@ -235,7 +238,7 @@ function renderText(m) {
   if (m.showOrigCalendar) cal('Calendario de pagos solicitado', m.orig);
   L.push('', 'OBSERVACIONES DEL COMERCIAL', m.notes ? m.notes.replace(/\r\n?/g, '\n').trim() : 'Sin observaciones registradas.');
   if (m.cmp) {
-    const a = termRows(m.kind, m.cmp.left), b = termRows(m.kind, m.cmp.right);
+    const a = termRows(m.kind, m.cmp.left, m.q.usd_ars), b = termRows(m.kind, m.cmp.right, m.q.usd_ars);
     L.push('', m.cmp.title.toUpperCase(), m.cmp.leftLabel.toUpperCase() + ':'); a.forEach(([k, v]) => L.push('  ' + k + ': ' + v));
     L.push(m.cmp.rightLabel.toUpperCase() + ':'); b.forEach(([k, v]) => { const o = a.find(r => r[0] === k); L.push('  ' + k + ': ' + v + (o && o[1] !== v ? '  (cambió)' : '')); });
     if (m.kind === 'FINANCIACION') { if (!m.cmp.leftIsOriginal) cal(m.cmp.leftLabel + ' · calendario', m.cmp.left); cal(m.cmp.rightLabel + ' · calendario', m.cmp.right); }
