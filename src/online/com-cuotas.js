@@ -64,6 +64,8 @@ export async function vCuotas(m, ctx) {
   m.innerHTML = '<p class="micro">Cargando cuotas…</p>';
   const [data, ajustes] = await Promise.all([api.comCuotas(S.scope, from, to),api.comCuotaAjustes ? api.comCuotaAjustes().catch(() => null) : Promise.resolve([])]);
   if (ctx.dead()) return;
+  const waiting = (ajustes || []).filter(a=>a.activa);
+  for (const item of data.items) item.esperaEntrega = waiting.some(a=>a.cuota===item.id);
   const st = data.settings, today = data.today, now = data.now, L = data.items, E = c => estadoCuota(c, today, st.notice_days);
   const T = (st.ring_times || []).slice().sort().map(x => x.replace(/^0/, '')).join(' y ');
   const scopes = [cfg.can_request && ['MIS', 'Mis cuotas'], data.can_view_all && ['TODAS', 'Todas']].filter(Boolean);
@@ -98,21 +100,30 @@ export async function vCuotas(m, ctx) {
   const byId = id => L.find(c => c.id === id);
   if (api.comCuotaAjustes) {
     const rows = ajustes || [], pending = rows.filter(a=>a.estado==='PENDIENTE');
-    const row = a => '<article class="cq-card"><b>' + esc(a.cliente) + ' · ' + esc(a.numero) + ' · cuota ' + a.n + '/' + a.total + '</b><div class="cq-meta">Factura ' + esc(a.factura) + ' · ' + esc(a.nombre) + ' · ' + esc(dmy(a.fecha.slice(0,10))) + '</div><p>' + (Number(a.anterior) === Number(a.nuevo) ? 'Importe sin cambios · ' + pesos(a.anterior) : pesos(a.anterior) + ' → <b>' + pesos(a.nuevo) + '</b>') + ' · ' + esc(a.estado) + '</p>' + fechasAjuste(a) +
+    const row = a => '<article class="cq-card"><b>' + esc(a.cliente) + ' · ' + esc(a.numero) + ' · cuota ' + a.n + '/' + a.total + '</b><div class="cq-meta">' + (a.espera_entrega ? '<b>Mercadería pendiente de entrega</b> · Pedido ' + esc(a.pedido || 'sin referencia') : 'Factura ' + esc(a.factura)) + ' · ' + esc(a.nombre) + ' · ' + esc(dmy(a.fecha.slice(0,10))) + '</div><p>' + (Number(a.anterior) === Number(a.nuevo) ? 'Importe sin cambios · ' + pesos(a.anterior) : pesos(a.anterior) + ' → <b>' + pesos(a.nuevo) + '</b>') + ' · ' + esc(a.estado) + '</p>' + fechasAjuste(a) +
+      (a.revision_entrega ? '<p>'+esc(a.revision_entrega)+'</p>' : '') +
+      (a.activa ? '<p>🔕 Avisos pausados · próxima consulta ' + esc(new Date(a.proxima_consulta).toLocaleString('es-AR',{timeZone:'America/Argentina/Buenos_Aires',dateStyle:'short',timeStyle:'short'})) + '</p>' + (data.can_admin ? '<button class="btn outline" data-resume="'+esc(a.id)+'">Reanudar avisos</button>' : '') : '') +
       (a.decisor ? '<p>Administración · ' + esc(a.decisor) + '</p>' : '') + (a.motivo ? '<p>' + esc(a.motivo) + '</p>' : '') +
       (data.can_admin && a.estado==='PENDIENTE' ? '<button class="btn success" data-adjust="'+esc(a.id)+'">Revisar solicitud</button>' : '') + '</article>';
-    const history = rows.filter(a=>a.estado!=='PENDIENTE');
+    const history = rows.filter(a=>a.estado!=='PENDIENTE' && !a.activa);
     const panel = document.createElement('section');
     panel.innerHTML = ajustes === null ? '<p class="cq-warn">No se pudieron consultar los cambios de cuota. Volvé a abrir la pestaña.</p>' :
       (pending.length ? '<h2>Cambios de cuota pendientes ('+pending.length+')</h2>'+pending.map(row).join('') : '') +
+      (waiting.length ? '<h2>Mercadería pendiente de entrega ('+waiting.length+')</h2>'+waiting.map(row).join('') : '') +
       (history.length ? '<details><summary>Resoluciones de cuotas · últimos 30 días</summary>'+history.map(row).join('')+'</details>' : '');
     m.firstElementChild.after(panel);
+    panel.querySelectorAll('[data-resume]').forEach(b=>b.onclick=async()=>{
+      if (!confirm('¿Reanudar los avisos de cobranza de esta cuota y detener las consultas de facturación?')) return;
+      b.disabled=true;
+      try { await api.comCuotaAjustar({p_id:b.dataset.resume,p_accion:'REANUDAR'}); again(); }
+      catch(e){b.disabled=false;ctx.toast(errMsg(e));}
+    });
     panel.querySelectorAll('[data-adjust]').forEach(b=>b.onclick=()=>ajusteModal(ctx,null,pending.find(a=>a.id===b.dataset.adjust),again));
     if (ajustes) m.querySelectorAll('[data-cq-rec]').forEach(b=>{
       const c=byId(b.dataset.cqRec);
       if (!c || !c.can_act || c.status!=='PENDIENTE') return;
       const btn=document.createElement('button'); btn.className='btn outline'; btn.type='button';
-      btn.disabled=pending.some(a=>a.cuota===c.id); btn.textContent=btn.disabled?'Cambio pendiente de Administración':'Modificar importe o vencimiento';
+      btn.disabled=c.esperaEntrega || pending.some(a=>a.cuota===c.id); btn.textContent=c.esperaEntrega?'Mercadería pendiente de entrega':btn.disabled?'Cambio pendiente de Administración':'Modificar importe o vencimiento';
       btn.onclick=()=>ajusteModal(ctx,c,null,again,data.can_admin); b.after(btn);
     });
   }
@@ -149,6 +160,7 @@ function tarjeta(c, e, today, now, st, todas, admin) {
     chips.push(c.mail7_at ? '<span class="cq-tq m">✉️ Administración avisada (' + esc(hhmm(c.mail7_at)) + ')</span>' : '<span class="cq-tq">✉️ correo a Administración el ' + esc(dia(addD(c.due, st.mail_day))) + '</span>');
   }
   if (e === 'prev') chips.push('<span class="cq-tq">' + (c.notice_at ? '🔔 aviso previo enviado' : '🔔 aviso previo el ' + esc(dia(addD(c.due, -st.notice_days)))) + '</span>');
+  if(c.esperaEntrega) chips.splice(0,chips.length,'<span class="cq-tq">Mercadería pendiente de entrega · avisos pausados</span>');
   const rec = (c.receipts || []).map(r => '<button type="button" class="cq-rec" data-cq-ver="' + esc(r.path) + '"><span class="th" aria-hidden="true"></span>Ver recibo · ' + pesos(r.amount) + ' · ' + esc(dmy(r.paid_on)) + '</button>').join('');
   const puedePro = c.can_act && c.status === 'PENDIENTE' && c.due <= today, maxPro = c.prorrogas >= st.max_prorrogas;
   const acc = c.status === 'COBRADA'
@@ -320,13 +332,20 @@ function ajusteModal(ctx, c, a, again, directo = false) {
   const host = modal(ctx, '<h2>' + (decision ? 'Revisar cambio de cuota' : 'Modificar importe o vencimiento') + '</h2>' +
     '<p><b>' + esc(decision ? a.cliente : c.client) + '</b> · ' + esc(decision ? a.numero : c.number) + ' · Cuota ' + (decision ? a.n : c.n) + '</p>' +
     '<p>Importe vigente <b>' + pesos(decision ? a.anterior : c.amount) + '</b> · Abonado ' + pesos(decision ? a.abonado : c.paid) + '</p>' +
-    (decision ? fechasAjuste(a) + '<p>Factura <b>' + esc(a.factura) + '</b> · Solicitó ' + esc(a.nombre) + '</p><p>' + (Number(a.anterior) === Number(a.nuevo) ? 'Importe sin cambios' : 'Nuevo importe') + ' <b>' + pesos(a.nuevo) + '</b> · Quedaría pendiente ' + pesos(a.nuevo-a.abonado) + '</p><label class="field"><span>Motivo (obligatorio para rechazar)</span><textarea class="input" maxlength="500" data-reason></textarea></label>'
-      : '<label class="field"><span>Número de factura</span><input class="input" data-inv maxlength="64" placeholder="0020-00002503"></label><label class="field"><span>Nuevo importe en pesos (opcional)</span><input class="input" inputmode="decimal" data-new></label><p class="micro" data-preview></p><label class="field"><span>Nuevo vencimiento · vigente ' + esc(dmy(c.due)) + '</span><input type="date" class="input" data-due value="' + esc(c.due) + '" max="9999-12-31"></label><p class="micro">Podés cambiar la fecha, reducir el importe o hacer ambos cambios juntos.</p><p>' + (directo ? 'Como Administrador General, vas a aprobar y aplicar el cambio al confirmar. El cobro se registra por separado.' : 'La cuota sigue vigente sin cambios hasta que Administración apruebe la solicitud.') + '</p>') +
+    (decision ? fechasAjuste(a) + (a.espera_entrega ? '<p><b>Mercadería pendiente de entrega</b> · Pedido '+esc(a.pedido || 'sin referencia')+'. Al aprobar se pausan los avisos y se consulta la facturación cada 48 horas.</p><p>' : '<p>Factura <b>' + esc(a.factura) + '</b> · ') + 'Solicitó ' + esc(a.nombre) + '</p><p>' + (Number(a.anterior) === Number(a.nuevo) ? 'Importe sin cambios' : 'Nuevo importe') + ' <b>' + pesos(a.nuevo) + '</b> · Quedaría pendiente ' + pesos(a.nuevo-a.abonado) + '</p><label class="field"><span>Motivo (obligatorio para rechazar)</span><textarea class="input" maxlength="500" data-reason></textarea></label>'
+      : '<label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" data-wait> <b>Mercadería pendiente de entrega</b></label><p hidden data-wait-info>Al aprobar, se pausan los avisos de esta cuota. Se verificará la facturación cada 48 horas. El importe y el vencimiento se conservan.</p><fieldset data-fields style="border:0;padding:0;margin:0;min-width:0"><label class="field"><span>Número de factura</span><input class="input" data-inv maxlength="64" placeholder="0020-00002503"></label><label class="field"><span>Nuevo importe en pesos (opcional)</span><input class="input" inputmode="decimal" data-new></label><p class="micro" data-preview></p><label class="field"><span>Nuevo vencimiento · vigente ' + esc(dmy(c.due)) + '</span><input type="date" class="input" data-due value="' + esc(c.due) + '" max="9999-12-31"></label><p class="micro">Podés cambiar la fecha, reducir el importe o hacer ambos cambios juntos.</p></fieldset><p>' + (directo ? 'Como Administrador General, vas a aprobar y aplicar el cambio al confirmar. El cobro se registra por separado.' : 'La cuota sigue vigente sin cambios hasta que Administración apruebe la solicitud.') + '</p>') +
     '<p class="cq-warn" role="alert" data-msg></p><div class="cq-acc"><button class="btn outline" data-cancel>Cancelar</button>' +
     (decision ? '<button class="btn outline" data-do="RECHAZAR">Rechazar</button><button class="btn success" data-do="APROBAR">Aprobar cambio</button>' :
     '<button class="btn success" data-do="SOLICITAR">' + (directo ? 'Aprobar y aplicar' : 'Enviar a Administración') + '</button>') + '</div>');
   const find = k => host.querySelector(k), msg = t => { find('[data-msg]').textContent = t; };
   find('[data-cancel]').onclick = () => { host.innerHTML = ''; };
+  if (!decision) find('[data-wait]').onchange = ev => {
+    const on = ev.target.checked;
+    find('[data-fields]').disabled = on;
+    find('[data-fields]').style.opacity = on ? '0.45' : '1';
+    find('[data-wait-info]').hidden = !on;
+    msg('');
+  };
   if (!decision) find('[data-new]').oninput = ev => {
     if (!ev.target.value.trim()) { find('[data-preview]').textContent = ''; return; }
     const v = importeCuota(ev.target.value);
@@ -337,6 +356,9 @@ function ajusteModal(ctx, c, a, again, directo = false) {
     if (decision) {
       p.p_motivo = find('[data-reason]').value.trim();
       if (!p.p_motivo && p.p_accion === 'RECHAZAR') return msg('Indicá el motivo del rechazo.');
+      if(a.espera_entrega) p.p_accion += '_ENTREGA';
+    } else if (find('[data-wait]').checked) {
+      p.p_version = c.version; p.p_accion = 'SOLICITAR_ENTREGA';
     } else {
       p.p_version = c.version; p.p_factura = find('[data-inv]').value.trim(); const raw = find('[data-new]').value.trim();
       const date = find('[data-due]').value;
