@@ -155,6 +155,7 @@ const kb = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, M
 export class DriverApp {
   constructor(api, me, onLogout, opts = {}) {
     this.api = api; this.me = me; this.onLogout = onLogout; this.opts = opts; this.readOnly = !!opts.readOnly; // SOLO_LECTURA: ve hojas, no ejecuta nada
+    this.heldRoutes = new Set();
     this.kC = 'okd_drv_cache:' + me.id; this.kQ = 'okd_drv_queue:' + me.id;
     this.routes = this._ls(this.kC) || []; this.queue = this._ls(this.kQ) || [];
     this.tab = 'HOY'; this.openId = null; this.conn = 'live'; this.known = new Set(this.routes.map(r => r.id));
@@ -199,7 +200,7 @@ export class DriverApp {
     // sin disparar un nuevo evento después de un fallo temporal de Supabase.
     this.render(); this.load('boot').then(() => { if (this.queue.length && navigator.onLine) this.reconnect(); });
     this._retryTimer = setInterval(() => {
-      if (this.queue.length && navigator.onLine && !this._syncing) this.reconnect();
+      if (this.queue.some(op => !this.heldRoutes.has(op.args.route)) && navigator.onLine && !this._syncing) this.reconnect();
     }, 15000);
   }
   setConn(c) { this.conn = c; const el = document.getElementById('drvLive'); if (el) { el.className = 'live' + (LIVE[c][1] ? ' ' + LIVE[c][1] : ''); el.querySelector('span').textContent = LIVE[c][0]; } }
@@ -211,7 +212,7 @@ export class DriverApp {
       for (const r of fresh) if (!this.readOnly && !r.notified_at) { try { await this.api.markDelivered(r.id); } catch (e) { } }
       const nuevas = fresh.filter(r => !this.known.has(r.id)); nuevas.forEach(r => this.known.add(r.id));
       if (nuevas.length && silent !== 'boot') this.toast('NUEVA HOJA PUBLICADA · Hoja ' + nuevas.map(r => r.number).join(', '));
-      if (this.conn !== 'sync') this.setConn(this.queue.length ? 'off' : 'live');
+      if (this.conn !== 'sync') this.setConn(this.queue.some(op => !this.heldRoutes.has(op.args.route)) ? 'off' : 'live');
     } catch (e) { if (offline(e)) this.setConn('off'); }
     // Devoluciones (beta): solo quien puede registrar; la configuración se revisa al abrir y cada 10 minutos (no en cada aviso)
     if (!this.readOnly && hasPerm(this.me, 'dev.register') && this.api.devConfig && (silent === 'boot' || !this._devAt || Date.now() - this._devAt > 600000)) { this._devAt = Date.now(); await refreshDev(this); if (!devOn(this) && this.tab === 'DEV') this.tab = 'HOY'; }
@@ -234,10 +235,19 @@ export class DriverApp {
     this._syncing = true; window.OKD_SYNCING = true   // V4.24.1: visible para no recargar en medio de una sincronización;
     try {
     if (this.queue.length) this.setConn('sync');
-    while (this.queue.length) {
-      const op = this.queue[0];
+    // Mantener el orden por hoja, sin detener las demás por un conflicto de estado.
+    for (let i = 0; i < this.queue.length;) {
+      const op = this.queue[i];
+      const route = op.args.route;
+      if (this.heldRoutes.has(route)) { i++; continue; }
       try { await this._send(op); }
       catch (e) {
+        if (route && !offline(e) && /\bBAD_STATE\b/.test(String(e.code) + ' ' + e.message) &&
+            !/FORBIDDEN|42501/.test(String(e.code) + ' ' + e.message)) {
+          this.heldRoutes.add(route);
+          i++;
+          continue;
+        }
         // Nunca descartar una operación que el servidor NO confirmó.
         this.setConn('off');
         if (!offline(e)) this.toast(/VERSION_CONFLICT/.test(e.message) ? 'Conflicto al sincronizar: se conservó el cambio pendiente. Avisá a Administración.' : 'No se pudo sincronizar: el cambio sigue guardado en este celular. ' + e.message);
@@ -245,9 +255,13 @@ export class DriverApp {
         if (!offline(e) && this.opts && this.opts.onForbidden && /FORBIDDEN|42501/.test(String(e.code || e.message || ''))) this.opts.onForbidden();
         return;
       }
-      this.queue.shift(); this._sv(this.kQ, this.queue);
+      this.queue.splice(i, 1);
+      if (!this._sv(this.kQ, this.queue)) {
+        this.queue.splice(i, 0, op);
+        this.setConn('off'); this.toast('No se pudo actualizar la cola del celular. Conservá los datos.'); return;
+      }
     }
-    this.setConn('live'); await this.load();
+    this.setConn('live'); await this.load(true);
     } finally { this._syncing = false; window.OKD_SYNCING = false; }
   }
   _send(op) {
@@ -295,11 +309,22 @@ export class DriverApp {
     }
     if (op.kind === 'reorder') { const base = Math.min(...op.args.order.map(id => (r.stops.find(s => s.id === id) || {}).sequence_number || 0)); op.args.order.forEach((id, i) => { const s = r.stops.find(x => x.id === id); if (s) s.sequence_number = base + i; }); r.version = (r.version || 1) + 1; }
   }
-  _applyQueue() { this.queue.forEach(op => this._applyLocal(op)); }
+  _applyQueue() { this.queue.forEach(op => { if (!this.heldRoutes.has(op.args.route) || (op.kind !== 'finalize' && this.routes.some(r => r.id === op.args.route && r.operational_status === 'EN_CURSO'))) this._applyLocal(op); }); }
   // Acción: primero se guarda localmente; si no hay conexión queda en cola
   async act(kind, args) {
     const op = { op_id: uid(), kind, args, offline: this.conn !== 'live' };
-    if (this.conn !== 'live') return this._enqueue(op);
+    if (this.heldRoutes.has(args.route)) {
+      if (kind === 'start' && this.conn === 'live' && !this._syncing &&
+          this.routes.some(r => r.id === args.route && r.operational_status === 'PUBLICADA') &&
+          this.queue.find(q => q.args.route === args.route)?.kind === 'outcome') {
+        try { await this._send(op); } catch (e) { this.toast(e.message); return false; }
+        this.heldRoutes.delete(args.route);
+        await this.sync(); return true;
+      }
+      if (kind !== 'view') this.toast('Hoja con cambios pendientes. Volvé a Mis hojas y tocá REINTENTAR.');
+      return false;
+    }
+    if (this.conn !== 'live' || this.queue.some(q => args.route && q.args.route === args.route)) return this._enqueue(op);
     try { await this._send(op); this._applyLocal(op); this._sv(this.kC, this.routes); await this.load(); return true; }
     catch (e) {
       if (offline(e)) { this.setConn('off'); return this._enqueue(op); }
@@ -316,6 +341,18 @@ export class DriverApp {
     if (r.operational_status === 'CANCELADA') return ['CANCELADA', 'done'];
     return r.viewed_at ? ['VISTA', 'seen'] : ['NUEVA', 'new'];
   }
+  _pendingNotice() {
+    if (!this.queue.length) return '';
+    const info = [...this.heldRoutes].map(id => {
+      const r = this.routes.find(x => x.id === id);
+      const count = this.queue.filter(op => op.args.route === id).length;
+      const start = r?.operational_status === 'PUBLICADA' && this.queue.find(op => op.args.route === id)?.kind === 'outcome';
+      return '<br>Hoja ' + esc(r?.number || 'sin identificar') + ' (' + count + ') · ' +
+        (start ? 'Si corresponde, abrí la hoja e iniciá el recorrido.' : 'Estado incompatible. Avisá a Administración. No borres los datos.');
+    }).join('');
+    return '<div class="drv-q">' + this.queue.length + ' cambio(s) guardados en el celular' +
+      (info ? info + '<br><button type="button" id="drvRetry" class="btn">REINTENTAR</button>' : ' · se envían al volver la conexión') + '</div>';
+  }
   render() {
     const el = document.getElementById('drv'); if (!el) return;
     const unseen = this.routes.filter(r => !r.viewed_at).length;
@@ -330,7 +367,7 @@ export class DriverApp {
       .filter(r => !q || String(r.number).toLowerCase().includes(q) || r.stops.some(st => String(st.client_name).toLowerCase().includes(q)));
     const pkOffer = this.me.role === 'TRANSPORTISTA_INTERNO' && passkeysSupported() && !localStorage.getItem('okd_pk_hint');
     el.innerHTML = (pkOffer ? '<div class="drv-pk"><span>Entrá más rápido con huella o Face ID.</span><button class="btn go" type="button" id="drvPk">ACTIVAR INGRESO RÁPIDO</button></div>' : '') + '<div class="drv-title">' + (this.readOnly ? 'HOJAS · SOLO LECTURA' : '' + (this.opts && this.opts.assignedOnly ? 'MIS RUTAS' : 'MIS HOJAS PUBLICADAS') + '') + '</div>' +
-      (this.queue.length ? '<div class="drv-q">' + this.queue.length + ' cambio(s) guardados en el celular · se envían al volver la conexión</div>' : '') +
+      this._pendingNotice() +
       '<input class="ed drv-search" id="drvSearch" placeholder="Buscar hoja o cliente" value="' + esc(this.q || '') + '">' +
       tabsHtml +
       (list.length ? list.map(r => { const [b, c] = this.badge(r), bultos = r.stops.reduce((a, s) => a + (s.bultos || 0), 0);
@@ -338,6 +375,8 @@ export class DriverApp {
           '<div class="drv-m">' + new Date(r.published_at).toLocaleDateString('es-AR') + ' · ' + r.stops.length + ' ' + stopNoun(r, r.stops.length) + (bultos ? ' · ' + bultos + ' bultos' : '') + '</div><button class="btn go" type="button" data-open="' + r.id + '">' + (r.operational_status === 'EN_CURSO' ? 'CONTINUAR RECORRIDO' : 'VER HOJA') + '</button></div>'; }).join('')
         : '<p class="drv-empty">' + (this.tab === 'HOY' ? 'No tenés hojas publicadas hoy.' : 'Sin hojas anteriores.') + '</p>');
     el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { this.tab = b.dataset.t; this.render(); if (this.tab === 'DEV') refreshDev(this, true).then(() => this.tab === 'DEV' && !this.devForm && this.render()); });
+    const retry = el.querySelector('#drvRetry');
+    if (retry) retry.onclick = () => { if (!this._syncing) { this.heldRoutes.clear(); this.sync(); } };
     const sq = el.querySelector('#drvSearch'); sq.oninput = () => { this.q = sq.value; const pos = sq.selectionStart; this.render(); const n = document.getElementById('drvSearch'); n.focus(); n.setSelectionRange(pos, pos); };
     const pk = el.querySelector('#drvPk'); if (pk) pk.onclick = () => openAccount(this.api, this.me, this.onLogout);
     el.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => { this.openId = b.dataset.open; const r = this.routes.find(x => x.id === this.openId); if (!r.viewed_at && !this.readOnly) await this.act('view', { route: r.id }); this.render(); });
