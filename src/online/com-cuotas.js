@@ -98,7 +98,7 @@ export async function vCuotas(m, ctx) {
   const byId = id => L.find(c => c.id === id);
   if (api.comCuotaAjustes) {
     const rows = ajustes || [], pending = rows.filter(a=>a.estado==='PENDIENTE');
-    const row = a => '<article class="cq-card"><b>' + esc(a.cliente) + ' · ' + esc(a.numero) + ' · cuota ' + a.n + '/' + a.total + '</b><div class="cq-meta">Factura ' + esc(a.factura) + ' · ' + esc(a.nombre) + ' · ' + esc(dmy(a.fecha.slice(0,10))) + '</div><p>' + pesos(a.anterior) + ' → <b>' + pesos(a.nuevo) + '</b> · ' + esc(a.estado) + '</p>' +
+    const row = a => '<article class="cq-card"><b>' + esc(a.cliente) + ' · ' + esc(a.numero) + ' · cuota ' + a.n + '/' + a.total + '</b><div class="cq-meta">Factura ' + esc(a.factura) + ' · ' + esc(a.nombre) + ' · ' + esc(dmy(a.fecha.slice(0,10))) + '</div><p>' + (Number(a.anterior) === Number(a.nuevo) ? 'Importe sin cambios · ' + pesos(a.anterior) : pesos(a.anterior) + ' → <b>' + pesos(a.nuevo) + '</b>') + ' · ' + esc(a.estado) + '</p>' + fechasAjuste(a) +
       (a.decisor ? '<p>Administración · ' + esc(a.decisor) + '</p>' : '') + (a.motivo ? '<p>' + esc(a.motivo) + '</p>' : '') +
       (data.can_admin && a.estado==='PENDIENTE' ? '<button class="btn success" data-adjust="'+esc(a.id)+'">Revisar solicitud</button>' : '') + '</article>';
     const history = rows.filter(a=>a.estado!=='PENDIENTE');
@@ -112,7 +112,7 @@ export async function vCuotas(m, ctx) {
       const c=byId(b.dataset.cqRec);
       if (!c || !c.can_act || c.status!=='PENDIENTE') return;
       const btn=document.createElement('button'); btn.className='btn outline'; btn.type='button';
-      btn.disabled=pending.some(a=>a.cuota===c.id); btn.textContent=btn.disabled?'Cambio pendiente de Administración':'Modificar importe de cuota';
+      btn.disabled=pending.some(a=>a.cuota===c.id); btn.textContent=btn.disabled?'Cambio pendiente de Administración':'Modificar importe o vencimiento';
       btn.onclick=()=>ajusteModal(ctx,c,null,again,data.can_admin); b.after(btn);
     });
   }
@@ -311,19 +311,24 @@ export async function vPagos(m, ctx) {
   };
 }
 
+function fechasAjuste(a) {
+  return a.vence_nuevo ? '<p>Vencimiento · ' + esc(dmy(a.vence_anterior)) + ' → <b>' + esc(dmy(a.vence_nuevo)) + '</b></p>' : '';
+}
+
 function ajusteModal(ctx, c, a, again, directo = false) {
   const decision = !!a;
-  const host = modal(ctx, '<h2>' + (decision ? 'Revisar cambio de cuota' : 'Modificar importe de cuota') + '</h2>' +
+  const host = modal(ctx, '<h2>' + (decision ? 'Revisar cambio de cuota' : 'Modificar importe o vencimiento') + '</h2>' +
     '<p><b>' + esc(decision ? a.cliente : c.client) + '</b> · ' + esc(decision ? a.numero : c.number) + ' · Cuota ' + (decision ? a.n : c.n) + '</p>' +
     '<p>Importe vigente <b>' + pesos(decision ? a.anterior : c.amount) + '</b> · Abonado ' + pesos(decision ? a.abonado : c.paid) + '</p>' +
-    (decision ? '<p>Factura <b>' + esc(a.factura) + '</b> · Solicitó ' + esc(a.nombre) + '</p><p>Nuevo importe <b>' + pesos(a.nuevo) + '</b> · Quedaría pendiente ' + pesos(a.nuevo-a.abonado) + '</p><label class="field"><span>Motivo (obligatorio para rechazar)</span><textarea class="input" maxlength="500" data-reason></textarea></label>'
-      : '<label class="field"><span>Número de factura</span><input class="input" data-inv maxlength="64" placeholder="0020-00002503"></label><label class="field"><span>Nuevo importe total de esta cuota en pesos</span><input class="input" inputmode="decimal" data-new></label><p class="micro" data-preview></p><p>' + (directo ? 'Como Administrador General, vas a aprobar y aplicar el cambio al confirmar. El cobro se registra por separado.' : 'El importe actual sigue vigente hasta que Administración apruebe la reducción.') + '</p>') +
+    (decision ? fechasAjuste(a) + '<p>Factura <b>' + esc(a.factura) + '</b> · Solicitó ' + esc(a.nombre) + '</p><p>' + (Number(a.anterior) === Number(a.nuevo) ? 'Importe sin cambios' : 'Nuevo importe') + ' <b>' + pesos(a.nuevo) + '</b> · Quedaría pendiente ' + pesos(a.nuevo-a.abonado) + '</p><label class="field"><span>Motivo (obligatorio para rechazar)</span><textarea class="input" maxlength="500" data-reason></textarea></label>'
+      : '<label class="field"><span>Número de factura</span><input class="input" data-inv maxlength="64" placeholder="0020-00002503"></label><label class="field"><span>Nuevo importe en pesos (opcional)</span><input class="input" inputmode="decimal" data-new></label><p class="micro" data-preview></p><label class="field"><span>Nuevo vencimiento · vigente ' + esc(dmy(c.due)) + '</span><input type="date" class="input" data-due value="' + esc(c.due) + '" max="9999-12-31"></label><p class="micro">Podés cambiar la fecha, reducir el importe o hacer ambos cambios juntos.</p><p>' + (directo ? 'Como Administrador General, vas a aprobar y aplicar el cambio al confirmar. El cobro se registra por separado.' : 'La cuota sigue vigente sin cambios hasta que Administración apruebe la solicitud.') + '</p>') +
     '<p class="cq-warn" role="alert" data-msg></p><div class="cq-acc"><button class="btn outline" data-cancel>Cancelar</button>' +
     (decision ? '<button class="btn outline" data-do="RECHAZAR">Rechazar</button><button class="btn success" data-do="APROBAR">Aprobar cambio</button>' :
     '<button class="btn success" data-do="SOLICITAR">' + (directo ? 'Aprobar y aplicar' : 'Enviar a Administración') + '</button>') + '</div>');
   const find = k => host.querySelector(k), msg = t => { find('[data-msg]').textContent = t; };
   find('[data-cancel]').onclick = () => { host.innerHTML = ''; };
   if (!decision) find('[data-new]').oninput = ev => {
+    if (!ev.target.value.trim()) { find('[data-preview]').textContent = ''; return; }
     const v = importeCuota(ev.target.value);
     find('[data-preview]').textContent = v > c.paid && v < c.amount ? 'Saldo si se aprueba · ' + pesos(v-c.paid) : 'Debe superar lo abonado y ser menor al importe vigente.';
   };
@@ -333,14 +338,21 @@ function ajusteModal(ctx, c, a, again, directo = false) {
       p.p_motivo = find('[data-reason]').value.trim();
       if (!p.p_motivo && p.p_accion === 'RECHAZAR') return msg('Indicá el motivo del rechazo.');
     } else {
-      p.p_version = c.version; p.p_factura = find('[data-inv]').value.trim(); p.p_importe = importeCuota(find('[data-new]').value);
+      p.p_version = c.version; p.p_factura = find('[data-inv]').value.trim(); const raw = find('[data-new]').value.trim();
+      const date = find('[data-due]').value;
+      if (!date || !find('[data-due]').checkValidity()) return msg('Revisá el vencimiento.');
+      if (date !== c.due) p.p_vencimiento = date;
+      if (!raw && !p.p_vencimiento) return msg('Cambiá el vencimiento o ingresá un nuevo importe.');
+      p.p_importe = raw ? importeCuota(raw) : null;
       if (!/[1-9]/.test(p.p_factura)) return msg('Ingresá el número de factura.');
-      if (!(p.p_importe > c.paid && p.p_importe < c.amount)) return msg('Revisá el nuevo importe de la cuota.');
+      if (raw && !(p.p_importe > c.paid && p.p_importe < c.amount)) return msg('Revisá el nuevo importe de la cuota.');
     }
     host.querySelectorAll('button').forEach(x => x.disabled = true);
     try {
-      const r = await ctx.api.comCuotaAjustar(p);
-      host.innerHTML = ''; ctx.toast(r.estado === 'APROBADO' ? 'Cambio aprobado. Importe de cuota actualizado.' : decision ? 'Cambio de cuota · ' + r.estado : 'Solicitud enviada a Administración.'); again();
+      if (decision && a.vence_nuevo) p.p_vencimiento = a.vence_nuevo;
+      const payload = p.p_vencimiento ? {p_version:null,p_factura:null,p_importe:null,p_motivo:null,...p} : p;
+      const r = await ctx.api.comCuotaAjustar(payload);
+      host.innerHTML = ''; ctx.toast(r.estado === 'APROBADO' ? 'Cambio aprobado y aplicado a la cuota.' : decision ? 'Cambio de cuota · ' + r.estado : 'Solicitud enviada a Administración.'); again();
     } catch(e) { msg(errMsg(e)); host.querySelectorAll('button').forEach(x => x.disabled = false); }
   });
 }
