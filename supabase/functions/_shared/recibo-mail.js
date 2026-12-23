@@ -50,3 +50,36 @@ export async function sendReciboEmails({ store, provider, onlyIds, inlineLogo, l
   }
   return out;
 }
+
+// Avisos internos separados del PDF del cliente. Datos de la versión resuelta.
+export async function sendResolutionMail({ store, provider }) {
+  const out = [];
+  const max = provider.batchLimit ? await provider.batchLimit() : 10;
+  if (!(max > 0)) return out;
+  for (const j of await store.claim(Math.min(10, max))) {
+    let patch;
+    try {
+      const p = j.payload;
+      if (!['RECHAZADO','DEVUELTO'].includes(p.estado) || !p.motivo) throw new Error('Resolución inválida');
+      const returned = p.estado === 'DEVUELTO';
+      const subject = 'Recibo X Nº ' + p.numero + (returned ? ' devuelto para corregir' : ' rechazado') + ' · OK Accesorios';
+      const rows = [
+        ['Motivo',p.motivo], ['Quién entregó', p.entrega], ['Importe', money(p.importe,p.moneda)],
+        ['Autor',p.autor], ['Sucursal',String(p.sucursal).replaceAll('_',' ')],
+        ['Resolvió',p.responsable + ' · ' + (p.area === 'TESORERIA' ? 'Tesorería' : 'Administración General')],
+        ['Fecha y hora',when(p.fecha)], ['Versión',j.version]
+      ];
+      const note = returned ? 'El autor debe revisar la diferencia, corregir el recibo y reenviarlo con el mismo número.' : 'El recibo quedó cerrado por rechazo definitivo.';
+      const text = [subject,...rows.map(([k,v])=>k+': '+v),note].join('\n');
+      const html = '<div style="'+F+'max-width:600px;color:#102b44"><p>OK Accesorios · Uso interno</p><h2>'+esc(subject)+'</h2>'+
+        rows.map(([k,v])=>'<p><b>'+esc(k)+': </b>'+esc(v)+'</p>').join('')+'<p>'+esc(note)+'</p></div>';
+      const result = await provider.send({to:j.recipient,subject,html,text,attachments:[],idempotencyKey:'rec-resolution|'+j.id});
+      patch = {status:'SENT',sent_at:new Date().toISOString(),provider_id:result?.id || null,error:null};
+    } catch (e) {
+      patch = {status:'ERROR',error:String(e.message || e).slice(0,500),due_at:new Date(Date.now()+60000*Math.min(60,2**j.attempts)).toISOString()};
+    }
+    await store.finish(j,patch);
+    out.push({id:j.id,status:patch.status});
+  }
+  return out;
+}

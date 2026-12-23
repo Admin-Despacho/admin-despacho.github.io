@@ -25,3 +25,19 @@ Deno.test('REC-MAIL-02 sin la tabla de recibos (migración sin aplicar) el enví
 Deno.test('REC-MAIL-03 un reintento MANUAL de clientes no toca la cola de recibos', async () => {
   const s = setup(); await call(s.deps, { action: 'retry_customer', job_ids: [] }); eq(s.sent.length, 0); eq(s.jobs[0].status, 'QUEUED');
 });
+for (const estado of ['RECHAZADO','DEVUELTO']) Deno.test('Aviso interno '+estado+' una vez y sin PDF',async()=>{
+  const s=setup(); s.jobs.length=0;
+  const j={id:'job',version:2,attempts:1,recipient:'autor@example.org',payload:{numero:'0000071',estado,motivo:'Diferencia <QA>',moneda:'ARS',importe:7500,area:'ADMINISTRACION',responsable:'Admin',autor:'Autor'}};
+  s.deps.resolutionStore={claim:async()=>j.status?[]:[j],finish:async(_,patch)=>Object.assign(j,patch)};
+  await call(s.deps,{action:'retry_customer',job_ids:[]}); eq(s.sent.length,0);
+  for(let i=0;i<2;i++)await call(s.deps,{action:'send_customer_queued'});
+  eq(s.sent.length,1);eq(s.sent[0].to,j.recipient);eq(s.sent[0].attachments,[]);
+  eq(s.sent[0].html.includes('Diferencia &lt;QA&gt;'),true);eq(s.sent[0].text.includes('0000071'),true);eq(j.status,'SENT');
+});
+Deno.test('Aviso interno reintenta si falla el proveedor',async()=>{
+  const s=setup(); s.jobs.length=0;
+  const j={id:'job',attempts:1,payload:{estado:'DEVUELTO',motivo:'Diferencia'}};
+  s.deps.resolutionStore={claim:async()=>[j],finish:async(_,patch)=>Object.assign(j,patch)};
+  s.deps.provider.send=async()=>{throw new Error('QA')};
+  await call(s.deps,{action:'send_customer_queued'});eq(j.status,'ERROR');eq(Date.parse(j.due_at)>Date.now(),true);
+});

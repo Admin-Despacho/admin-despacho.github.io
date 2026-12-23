@@ -3,7 +3,7 @@ import { hasPerm } from './mail-legacy-rules.js';
 import { sendQueuedEmails } from '../_shared/internal-route.js';
 import { sendCustomerEmails } from '../_shared/customer-email.js';
 import { sendDevolucionEmails } from '../_shared/devolucion-mail.js';
-import { sendReciboEmails } from '../_shared/recibo-mail.js';   // 23/12: recibos digitales (aprobados)
+import { sendReciboEmails, sendResolutionMail } from '../_shared/recibo-mail.js';   // 23/12: recibos digitales (aprobados)
 
 import { json, withCors } from '../_shared/http.js';
 /** deps: { cronSecret, getUserFromJwt, getProfile, store (ver sendQueuedEmails), provider, appUrl, inlineLogo (logo del Recibido Conforme por CID), getSettings, setSettings(s), audit } */
@@ -38,6 +38,10 @@ async function handleRaw(req, deps) {
     if (action === 'send_customer_queued' && deps.devStore) { try { results.push(...await sendDevolucionEmails({ store: deps.devStore, provider: deps.provider, inlineLogo: deps.inlineLogo })); } catch (e) { results.push({ devoluciones: 'ERROR', error: String(e.message || e) }); } }
     // Recibos digitales (23/12): misma regla. Solo recibos APROBADOS con su PDF definitivo; si la tabla no existe o falla, se informa y se sigue.
     if (action === 'send_customer_queued' && deps.recStore) { try { results.push(...await sendReciboEmails({ store: deps.recStore, provider: deps.provider, inlineLogo: deps.inlineLogo })); } catch (e) { results.push({ recibos: 'ERROR', error: String(e.message || e) }); } }
+    if (action === 'send_customer_queued' && !me && deps.resolutionStore) {
+      try { results.push(...await sendResolutionMail({store:deps.resolutionStore,provider:deps.provider})); }
+      catch { results.push({avisosRecibos:'ERROR'}); }
+    }
     return json(200, { results });
   }
   // Email diario de PDFs de hojas (default 18:00 Mendoza): cola idempotente hoja+versión+destinatario; adjunta el PDF guardado
