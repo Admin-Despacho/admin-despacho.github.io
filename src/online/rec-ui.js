@@ -148,7 +148,7 @@ export function vistaHtml(v) {
     : est === 'RECHAZADO' ? '<div class="rx-band no">RECHAZADO POR ' + porQuien(v) + ' · SIN VALIDEZ</div>' : est === 'DEVUELTO' ? '<div class="rx-band warn">DEVUELTO PARA CORREGIR · SIN VALIDEZ</div>'
     : est === 'BORRADOR' ? '<div class="rx-band draft">BORRADOR · SIN NÚMERO · SIN VALIDEZ</div>' : '<div class="rx-band warn">PENDIENTE DE VALIDACIÓN POR TESORERÍA</div>';
   const fir = rol => { const f = (v.firmas || []).find(x => x.rol === rol); return '<div class="rx-sig">' + (f && f.png_b64 ? '<img alt="Firma" src="data:image/png;base64,' + esc(f.png_b64) + '">' : '<div class="rx-sig-empty"></div>') +
-    '<b>' + esc(f ? f.aclaracion : rol === 'ENTREGA' ? d.entrega.nombre : d.recibe.nombre) + '</b><span>Firma y aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span></div>'; };
+    '<b>' + esc(f ? f.aclaracion : rol === 'ENTREGA' ? '' : d.recibe.nombre) + '</b><span>Firma y aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span></div>'; };
   const listaImp = comprobantes(d);
   const fac = listaImp.length ? '<div class="rx-fac"><b>FACTURA O NDP A IMPUTAR</b>' + listaImp.map(f => '<div>' + esc(textoImp(f,cur)) + '</div>').join('') + (d.imputaciones?.length ? '<b>' + esc(resumenImp(listaImp,v.total_cents,cur)) + '</b>' : '') + '</div>' : '';
   const medios = d.lineas.length > 1 && new Set(d.lineas.map(l => l.medio)).size > 1 ? 'Pago mixto' : MED[d.lineas[0] && d.lineas[0].medio] || '';
@@ -221,7 +221,7 @@ export async function reciboPdf(v) {
   ['ENTREGA', 'RECIBE'].forEach((rol, i) => { const f = (v.firmas || []).find(x => x.rol === rol);
     if (f && f.png_b64) try { doc.addImage('data:image/png;base64,' + f.png_b64, 'PNG', sx[i] + 7, y - 24, 70, 22, 'firma' + rol, 'FAST'); } catch (e) { }
     doc.setDrawColor(60); doc.line(sx[i], y, sx[i] + sw, y); doc.setFontSize(9.5); doc.setFont('helvetica', 'bold');
-    doc.text(doc.splitTextToSize(f ? f.aclaracion : (rol === 'ENTREGA' ? d.entrega.nombre : d.recibe.nombre), sw)[0], sx[i] + sw / 2, y + 5, { align: 'center' });
+    if (f || rol === 'RECIBE') doc.text(doc.splitTextToSize(f ? f.aclaracion : (rol === 'ENTREGA' ? '' : d.recibe.nombre), sw)[0], sx[i] + sw / 2, y + 5, { align: 'center' });
     doc.setFont('helvetica', 'normal'); doc.setTextColor(...GR); doc.text('Firma y aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe'), sx[i] + sw / 2, y + 10, { align: 'center' }); doc.setTextColor(20); });
   y += 20;
   // estado (nunca se muestra como aprobado si no lo está)
@@ -335,8 +335,8 @@ export async function vRecibos(m, ctx) {
       '<button class="btn ghost rx-x" type="button" data-rx-delline="' + i + '" aria-label="Quitar este medio"' + (d.lineas.length < 2 ? ' disabled' : '') + '>×</button>' +
       '<label class="field rx-wide"><span>' + (l.medio === 'OTRO' ? 'Medio (obligatorio) y referencia' : 'Banco / billetera / referencia') + '</span><div class="rx-2"><input class="input" data-k="detalle" maxlength="120" placeholder="' + (l.medio === 'OTRO' ? 'Ej.: Mercado Pago' : 'Banco o billetera') + '" value="' + esc(l.detalle) + '">' +
       '<input class="input" data-k="referencia" maxlength="120" placeholder="Nº de operación / cheque" value="' + esc(l.referencia) + '"></div></label></div>';
-    const sigBtn = rol => { const f = d.firmas[rol], quien = rol === 'ENTREGA' ? d.entrega.nombre : d.recibe.nombre; d.acl = d.acl || {};
-      return '<div class="rx-sigbox"><label class="field"><span>Aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span><input class="input" maxlength="120" data-acl="' + rol + '" value="' + esc(f ? f.aclaracion : d.acl[rol] || quien || '') + '"></label>' +
+    const sigBtn = rol => { const f = d.firmas[rol], quien = rol === 'ENTREGA' ? '' : d.recibe.nombre; d.acl = d.acl || {};
+      return '<div class="rx-sigbox"><label class="field"><span>Aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span><input class="input" maxlength="120" autocomplete="off" data-acl="' + rol + '" value="' + esc(f ? f.aclaracion : d.acl[rol] || quien || '') + '"></label>' +
         '<button class="btn outline" type="button" data-rx-sign="' + rol + '">' + (f ? '✓ Firmado · volver a firmar' : '✎ Firmar · ' + (rol === 'ENTREGA' ? 'Entrega' : 'Recibe')) + '</button></div>'; };
     L.innerHTML = '<div class="sectionhead"><h2>' + (d.version ? 'Corregir recibo X · ' + esc(d.numero) + ' (versión ' + (d.version + 1) + ')' : 'Recibo X · número al enviar') + '</h2><button class="btn ghost" type="button" data-rx-back>← Borradores</button></div>' +
       (d.devolucion ? '<div class="note warn" data-rx-devmot><b>Tesorería pidió corregir:</b> ' + esc(d.devolucion) + '</div>' : '') +
@@ -415,7 +415,7 @@ export async function vRecibos(m, ctx) {
         tm = setTimeout(async () => { try { const kind = d.tipo === 'CLIENTE' && k === 'entrega' ? 'CLIENTE' : 'COLABORADOR'; const L2 = await api.recSearch(q, kind); if (!inp.isConnected || inp.value.trim() !== q) return;
           box.innerHTML = L2.map((x, i) => '<button type="button" data-i="' + i + '">' + esc(x.nombre) + '<small>' + esc([x.padron === 'CLIENTE' ? 'Cliente' : 'Colaborador', x.fantasia, x.doc, x.detalle, x.email].filter(Boolean).join(' · ')) + '</small></button>').join('');
           box.querySelectorAll('button').forEach(b => b.onclick = () => { const x = L2[+b.dataset.i]; elegirEntrega(d, x); box.innerHTML = ''; form(d, L, Rt); tocado(); }); } catch (e) { box.innerHTML = '<small class="micro">' + esc(errMsg(e)) + '</small>'; } }, 350); }; });
-    L.querySelectorAll('[data-rx-sign]').forEach(b => b.onclick = async () => { const rol = b.dataset.rxSign, quien = rol === 'ENTREGA' ? d.entrega.nombre : d.recibe.nombre;
+    L.querySelectorAll('[data-rx-sign]').forEach(b => b.onclick = async () => { const rol = b.dataset.rxSign, quien = rol === 'ENTREGA' ? '' : d.recibe.nombre;
       const acl = (L.querySelector('[data-acl="' + rol + '"]').value || quien || '').trim(); if (!acl) return toast('Escribí la aclaración de quien firma.', true);
       const png = await pedirFirma(b, 'FIRMA DE QUIEN ' + (rol === 'ENTREGA' ? 'ENTREGA' : 'RECIBE')); if (!png) return;
       d.firmas[rol] = { aclaracion: acl.trim().slice(0, 120), png }; d.sig_fp = firmado(d); await drafts.put(d); form(d, L, Rt); preview(); });

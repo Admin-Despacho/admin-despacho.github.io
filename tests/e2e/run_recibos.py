@@ -42,6 +42,8 @@ async def toque(pg, css):
 async def escribir(pg, css, txt):
     await toque(pg, css); await pg.fill(css, ''); await pg.type(css, txt, delay=8); await pg.wait_for_timeout(150)
 async def firmar(pg, rol, k=0):   # k cambia el trazo (una persona nunca firma dos veces con los mismos píxeles)
+    if rol == 'ENTREGA' and not await pg.input_value('[data-acl="ENTREGA"]'):
+        await escribir(pg, '[data-acl="ENTREGA"]', 'Firmante QA')
     await toque(pg, f'[data-rx-sign="{rol}"]'); await pg.wait_for_selector('.drv-sign-modal canvas'); await pg.wait_for_timeout(300)
     b = await pg.locator('.drv-sign-modal canvas').bounding_box(); x, y, w, h = b['x'], b['y'], b['width'], b['height']
     await pg.mouse.move(x + w * .2, y + h * .6); await pg.mouse.down()
@@ -119,6 +121,8 @@ async def main():
                     mail_sug == 'martin.gomez@ejemplo.com' and padron == 'martin.gomez@ejemplo.com' and tot == '$ 245.000,75' and letras == 'doscientos cuarenta y cinco mil pesos con 75/100',
                     {'sug': mail_sug, 'padron': padron, 'tot': tot, 'letras': letras})
                 # ===== RX-05 · firmas con aclaración; cambiar un dato firmado las quita; comprobante adjunto =====
+                assert await pg.input_value('[data-acl="ENTREGA"]') == ''
+                assert await pg.input_value('[data-acl="RECIBE"]') == await pg.input_value('[data-p="recibe"]')
                 await firmar(pg, 'ENTREGA'); await firmar(pg, 'RECIBE')
                 f1 = await pg.evaluate('()=>[...document.querySelectorAll("[data-rx-sign]")].map(b=>b.innerText)')
                 img1 = await pg.locator('[data-rx-paper] .rx-sig img').count()
