@@ -23,6 +23,7 @@ export const SupabaseRec = {
   recSubmit(id, version, data, firmas, email, branch, opId) { return this._rpc('rec_submit', { p_id: id, p_version: version, p_data: data, p_firmas: firmas || [], p_email: email || null, p_branch: branch || null, p_op_id: opId }); },
   recResolve(id, version, action, reason, email, opId) { return this._rpc('rec_resolve', { p_id: id, p_version: version, p_action: action, p_reason: reason || null, p_email: email === undefined ? null : email, p_op_id: opId }); },
   recList(scope, status, q, limit = 30, before = null) { return this._rpc('rec_list', { p_scope: scope, p_status: status || null, p_q: q || null, p_limit: limit, p_before: before }); },
+  recRequestReturn(id, version, reason) { return this._rpc('rec_request_return', { p_id:id, p_version:version, p_reason:reason }); },
   recDetail(id) { return this._rpc('rec_detail', { p_id: id }); },
   async recFileUrl(path) {   // enlace temporal (5 minutos); el permiso lo decide la política del almacenamiento
     const { data, error } = await this.sb.storage.from('rec-files').createSignedUrl(path, 300);
@@ -191,6 +192,18 @@ export const DemoRec = {
     return R.receipts.filter(r => (sc !== 'MIS' || r.author_id === me.id) && (!status || r.status === status) && (!before || r.submitted_at < before)
       && (!t || fmtRec(r.number).includes(t) || JSON.stringify(r.data).toLowerCase().includes(t) || String(this._comName(r.author_id)).toLowerCase().includes(t)))
       .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at)).slice(0, Math.max(1, Math.min(limit || 30, 100))).map(r => this._recRow(r, me)); },
+  async recRequestReturn(id, version, reason) {
+    const me=await this._recMe(); this._recOn();
+    const R=this._rec(), r=R.receipts.find(x=>x.id===id);
+    if (!r || r.author_id!==me.id || !hasPerm(me,'rec.create')) throw E('FORBIDDEN');
+    if (r.version!==version || r.status!=='PENDIENTE') throw E('CONFLICT','Volvé a abrir el recibo.');
+    const motivo=txt(reason,500);
+    if (!motivo) throw E('REASON_REQUIRED','Indicá qué necesitás corregir.');
+    if (R.events.some(x=>x.receipt_id===id && x.version===version && x.kind==='DEVOLUCION_SOLICITADA')) return {ok:true,repeated:true};
+    this._recEv(r,version,'DEVOLUCION_SOLICITADA',me.id,{motivo});
+    this._recNotify(R.settings.treasurer_id,'Solicitud de devolución de recibo',fmtRec(r.number)+' · '+motivo);
+    this._save(); return {ok:true,repeated:false};
+  },
   async recDetail(id) {
     const me = await this._recMe(); this._recOn(); const R = this._rec(), r = R.receipts.find(x => x.id === id);
     if (!r || !this._recSee(r, me)) throw E('FORBIDDEN');

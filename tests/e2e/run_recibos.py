@@ -165,11 +165,11 @@ async def main():
                     'correo del destinatario no es válido' in err and len(db['recs']) == 1 and db['recs'][0]['n'] == 1 and db['recs'][0]['tot'] == 24500075 and db['recs'][0]['signed'] and firmas_ok == 2 and '0000001' in t,
                     {'err': err, 'recs': db['recs'], 't': t, 'firmas': firmas_ok})
                 rid = db['recs'][0]['id']
-                # ===== RX-08 · PDF ANTES de aprobar: dice PENDIENTE, nunca aprobado; WhatsApp deshabilitado =====
+                # ===== RX-08 · PDF ANTES de aprobar: dice PENDIENTE, nunca aprobado; WhatsApp habilitado =====
                 await pg.wait_for_selector('[data-rx-pdf]'); wa_dis = await pg.evaluate('()=>document.querySelector("[data-rx-wa]").disabled')
                 fn, txt, npag = await pdf_txt(pg, '[data-rx-pdf]')
-                res('RX-08 el PDF antes de aprobar dice «PENDIENTE DE VALIDACIÓN POR TESORERÍA» y no dice aprobado; trae los 3 medios, el total en letras y el concepto largo; WhatsApp deshabilitado',
-                    'PENDIENTE DE VALIDACIÓN POR TESORERÍA' in txt and 'APROBADO POR' not in txt and 'Nº 0000001' in txt and 'Transferencia' in txt and 'E-CHEQ' in txt and 'doscientos cuarenta y cinco mil pesos con 75/100' in txt and 'Montecaseros (texto largo de prueba QA)' in txt and wa_dis,
+                res('RX-08 el PDF antes de aprobar dice «PENDIENTE DE VALIDACIÓN POR TESORERÍA» y no dice aprobado; trae los 3 medios, el total en letras y el concepto largo; WhatsApp habilitado',
+                    'PENDIENTE DE VALIDACIÓN POR TESORERÍA' in txt and 'APROBADO POR' not in txt and 'Nº 0000001' in txt and 'Transferencia' in txt and 'E-CHEQ' in txt and 'doscientos cuarenta y cinco mil pesos con 75/100' in txt and 'Montecaseros (texto largo de prueba QA)' in txt and not wa_dis,
                     {'fn': fn, 'pags': npag, 'txt': txt[:600], 'wa_dis': wa_dis})
                 await pg.screenshot(path=os.path.join(OUT, '05_enviado_pendiente_movil.png'))
                 # ===== RX-09 · alarma SOLO para Tesorería (circuito existente, sin escalar ni pasar por Maxi) =====

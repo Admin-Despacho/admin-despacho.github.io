@@ -241,6 +241,18 @@ export async function reciboPdf(v) {
       doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.text(t, W / 2 + 6, 5.4, { align: 'center' }); } }
   return doc.output('blob');
 }
+const controlesPdf = '<div class="rx-share"><button class="btn primary" type="button" data-rx-pdf>↓ Descargar PDF</button><button class="btn success" type="button" data-rx-wa>Compartir por WhatsApp</button></div>' +
+  '<p class="micro" data-rx-share-note>WhatsApp para uso interno. El PDF indica el estado actual. El cliente recibe por correo únicamente el recibo aprobado.</p>';
+function textoCompartir(v) {
+  const estado = v.borrador ? 'BORRADOR · SIN VALIDEZ' : ({
+    PENDIENTE:'PENDIENTE DE APROBACIÓN · SIN VALIDEZ',
+    DEVUELTO:'DEVUELTO PARA CORREGIR · SIN VALIDEZ',
+    RECHAZADO:'RECHAZADO · SIN VALIDEZ',
+    APROBADO:'APROBADO POR '+porQuien(v)+(v.signed ? '' : ' · SIN FIRMAS · SIN VALIDEZ')
+  })[v.status] || 'SIN VALIDAR';
+  const titulo = 'Recibo X' + (v.numero ? ' Nº '+v.numero : '');
+  return { titulo, texto:titulo+' · '+pesos(v.total_cents,v.currency)+' · '+estado+' · OK Accesorios' };
+}
 const nombrePdf = v => 'Recibo_X_' + (v.numero || 'borrador') + '_v' + (v.version || 1) + '_' + (v.borrador ? 'BORRADOR' : v.status) + '.pdf';
 function descargar(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
 const dataUrlBlob = async u => (await fetch(u)).blob();
@@ -380,7 +392,8 @@ export async function vRecibos(m, ctx) {
       '<div class="note warn" data-rx-err hidden role="alert"></div><button class="btn primary wfull" type="button" data-rx-send>Enviar a Tesorería →</button>';
     const preview = () => { const dd = aServidor(d); dd.lineas = dd.lineas.map(l => ({ ...l, importe_cents: Number.isFinite(l.importe_cents) ? l.importe_cents : 0 }));
       Rt.innerHTML = '<div class="sectionhead"><h2>Vista del recibo</h2><span class="pill neutral">Borrador</span></div>' + vistaHtml({ borrador: true, numero: d.numero || null, version: d.version ? d.version + 1 : 1, branch: d.branch, data: dd, total_cents: total(), currency: d.moneda, firmas: Object.entries(d.firmas).map(([rol, f]) => ({ rol, aclaracion: f.aclaracion, png_b64: f.png.split(',')[1] })) }) +
-        '<div class="rx-share"><button class="btn primary" type="button" data-rx-pdf>↓ Descargar PDF</button><button class="btn outline" type="button" disabled title="Se habilita con la aprobación de Tesorería">Compartir por WhatsApp</button></div><p class="micro">WhatsApp se habilita con la aprobación de Tesorería. El PDF indica el estado actual.</p>';
+        controlesPdf;
+      Rt.querySelector('[data-rx-wa]').onclick = () => compartir(vistaBorrador(), Rt);
       Rt.querySelector('[data-rx-pdf]').onclick = async ev => { const b = ev.target; b.disabled = true; try { const v = vistaBorrador(); descargar(await reciboPdf(v), nombrePdf(v)); } catch (e) { toast(errMsg(e), true); } finally { b.disabled = false; } }; };
     const vistaBorrador = () => { const dd = aServidor(d); dd.lineas = dd.lineas.map(l => ({ ...l, importe_cents: Number.isFinite(l.importe_cents) ? l.importe_cents : 0 }));
       return { borrador: true, numero: d.numero || null, version: d.version ? d.version + 1 : 1, branch: d.branch, data: dd, total_cents: total(), currency: d.moneda, firmas: Object.entries(d.firmas).map(([rol, f]) => ({ rol, aclaracion: f.aclaracion, png_b64: f.png.split(',')[1] })) }; };
@@ -477,7 +490,7 @@ export async function vRecibos(m, ctx) {
   }
   function vistaDe(r) { return ({ numero: r.numero, status: r.status, version: r.version, branch: r.branch, at: r.submitted_at, data: r.data, total_cents: r.total_cents, currency: r.currency, firmas: r.firmas, resolved_by: r.resolved_by, resolved_as: r.resolved_as, resolved_at: r.resolved_at, signed: r.signed, author: r.author }); }
   async function pdfDe(r) {   // aprobado: el PDF DEFINITIVO guardado (el mismo que recibe el destinatario); si no, se genera con el estado actual
-    if (r.status === 'APROBADO' && r.pdf_path) { try { const u = await api.recFileUrl(r.pdf_path); return await (await fetch(u)).blob(); } catch (e) { } }
+    if (r.status === 'APROBADO' && r.pdf_path) { try { const u = await api.recFileUrl(r.pdf_path); const resp = await fetch(u); if (resp.ok) return await resp.blob(); } catch (e) { } }
     return reciboPdf(vistaDe(r));
   }
   async function asegurarPdf(r) {   // aprobado sin PDF registrado (falló la red al aprobar): se genera y registra una sola vez
@@ -494,16 +507,20 @@ export async function vRecibos(m, ctx) {
     const CAMPO = { tipo: 'Tipo', moneda: 'Moneda', concepto: 'Concepto', entrega: 'Quién entrega', recibe: 'Quién recibe', lineas: 'Medios e importes', factura: 'Factura', imputaciones:'Factura o NDP a imputar', adjuntos: 'Comprobantes', observaciones: 'Observaciones', email: 'Correo' };
     const cmp = prev ? recDiff(prev.data, cur.data, prev.email, cur.email) : [];
     const ok = r.status === 'APROBADO';
+    const pedidoDev = evs.find(e => e.kind==='DEVOLUCION_SOLICITADA' && e.version===r.version);
+    const panelDev = r.status !== 'PENDIENTE' ? '' : pedidoDev
+      ? '<div class="note warn"><b>Devolución solicitada por '+esc(pedidoDev.by)+'</b><p>'+esc(pedidoDev.detail?.motivo)+'</p>Pendiente de resolución.</div>'
+      : r.author_id===me.id && rcfg.can.create ? '<details class="rx-det"><summary>Solicitar devolución</summary><p>Si cometiste un error, pedí la devolución a Tesorería. Podrás corregir el recibo cuando te lo devuelvan.</p><label class="field">¿Qué necesitás corregir?<textarea rows="2" maxlength="500" data-pedir-motivo></textarea></label><button type="button" class="btn outline" data-pedir-dev>Enviar solicitud a Tesorería</button></details>' : '';
     Rt.innerHTML = '<div class="sectionhead"><h2>Recibo X · ' + esc(r.numero) + '</h2><span class="pill ' + pillCls[r.status] + '">' + esc(REC_ST[r.status]) + '</span></div>' +
       '<p class="micro">Versión ' + r.version + ' · enviado ' + esc(arFechaHora(r.submitted_at)) + ' · cargó ' + esc(String(r.author || '').split(' — ')[0]) + ' · ' + esc(sucName(r.branch)) + '</p>' +
+      panelDev +
       (r.status === 'DEVUELTO' || (dev && r.status === 'PENDIENTE') ? '<div class="note warn" data-rx-dev><b>' + (r.status === 'DEVUELTO' ? 'Devuelto para corregir' : 'Corregido después de una devolución') + ':</b> ' + esc(dev ? dev.detail && dev.detail.motivo : r.resolution_reason) + ' <small>· ' + esc(dev ? dev.by + ' · ' + arFechaHora(dev.at) : '') + '</small></div>' : '') +
       (r.status === 'RECHAZADO' ? '<div class="note danger"><b>Rechazado:</b> ' + esc(r.resolution_reason) + ' <small>· ' + esc((r.resolved_by || '') + ' · ' + arFechaHora(r.resolved_at)) + '</small></div>' : '') +
       (cmp.length ? '<div class="rx-cmp" data-rx-cmp><b>Cambios de la versión ' + prev.version + ' a la ' + cur.version + '</b><table class="tbl"><thead><tr><th>Dato</th><th>Antes</th><th>Ahora</th></tr></thead><tbody>' +
         cmp.map(c => '<tr><td>' + esc(CAMPO[c.campo] || c.campo) + '</td><td class="rx-old">' + esc(fmtV(c.campo, c.antes, prev.currency)) + '</td><td class="rx-new">' + esc(fmtV(c.campo, c.ahora, cur.currency)) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
       vistaHtml(vistaDe(r)) +
       ((r.data.adjuntos || []).length ? '<div class="rx-adjs"><b>Comprobantes</b> ' + r.data.adjuntos.map(a => '<button class="btn outline" type="button" data-rx-ver="' + esc(a.path) + '">📎 ' + esc(a.nombre || 'comprobante') + '</button>').join('') + '</div>' : '') +
-      '<div class="rx-share"><button class="btn primary" type="button" data-rx-pdf>↓ Descargar PDF</button><button class="btn ' + (ok ? 'success' : 'outline') + '" type="button" data-rx-wa' + (ok ? '' : ' disabled') + '>Compartir por WhatsApp</button></div>' +
-      '<p class="micro" data-rx-share-note>' + (ok ? 'Se abre el menú para compartir del dispositivo con el PDF: elegí WhatsApp y confirmá el destinatario. OK Despacho no puede verificar el envío.' : 'WhatsApp se habilita con la aprobación de Tesorería. El PDF indica el estado actual.') + '</p>' +
+      controlesPdf +
       (ok && !r.pdf_path ? '<div class="note warn" data-rx-nopdf>Falta registrar el PDF definitivo (y el correo, si hay). <button class="btn outline" type="button" data-rx-genpdf>Generar PDF definitivo</button></div>' : '') +
       ((r.mail || []).length ? '<div class="rx-mailst" data-rx-mailst><b>Correo al destinatario</b>' + r.mail.map(j => '<div>' + esc(j.to) + ' · <b>' + esc({ ESPERA_PDF: 'espera el PDF definitivo', QUEUED: 'en cola', SENT: 'enviado', ERROR: 'con error', SKIPPED: 'no se envía' }[j.status] || j.status) + '</b>' + (j.sent_at ? ' · ' + esc(arFechaHora(j.sent_at)) : '') + (j.error ? ' · ' + esc(j.error) : '') +
         (j.status === 'ERROR' && r.can.retry_mail ? ' <button class="btn outline" type="button" data-rx-retry="' + esc(j.id) + '">Reintentar envío</button>' : '') + '</div>').join('') + '</div>' : ok ? '<p class="micro">Sin correo del destinatario: no se envía nada.</p>' : '') +
@@ -516,7 +533,17 @@ export async function vRecibos(m, ctx) {
         (e.detail && e.detail.motivo ? ' · «' + esc(e.detail.motivo) + '»' : '') + (e.detail && e.detail.para ? ' · ' + esc(e.detail.para) : '') + '</li>').join('') + '</ol></details>';
     Rt.querySelectorAll('[data-rx-ver]').forEach(b => b.onclick = async () => { try { const u = await api.recFileUrl(b.dataset.rxVer); const w = window.open('', '_blank'); if (w) { w.opener = null; w.location = u; } } catch (e) { toast(errMsg(e), true); } });
     Rt.querySelector('[data-rx-pdf]').onclick = async ev => { const b = ev.target; b.disabled = true; try { descargar(await pdfDe(r), nombrePdf(vistaDe(r))); } catch (e) { toast(errMsg(e), true); } finally { b.disabled = false; } };
-    const wa = Rt.querySelector('[data-rx-wa]'); if (wa && ok) wa.onclick = () => compartir(r, Rt);
+    const pedir=Rt.querySelector('[data-pedir-dev]');
+    if (pedir) pedir.onclick=async()=>{
+      const motivo=Rt.querySelector('[data-pedir-motivo]').value.trim();
+      if (!motivo) return toast('Indicá qué necesitás corregir.',true);
+      pedir.disabled=true;
+      try {
+        await api.recRequestReturn(r.id,r.version,motivo);
+        if (Rt.isConnected && S.sel===id) await detalle(Rt,id,back);
+      } catch(e) { pedir.disabled=false; toast(errMsg(e),true); }
+    };
+    const wa = Rt.querySelector('[data-rx-wa]'); if (wa) wa.onclick = () => compartir(r, Rt);
     const gp = Rt.querySelector('[data-rx-genpdf]'); if (gp) gp.onclick = async () => { gp.disabled = true; try { await asegurarPdf(r); toast('PDF definitivo registrado.'); detalle(Rt, id, back); } catch (e) { toast(errMsg(e), true); gp.disabled = false; } };
     Rt.querySelectorAll('[data-rx-retry]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api.recMailRetry(b.dataset.rxRetry); toast('Envío reprogramado: sale en el próximo ciclo de correo.'); detalle(Rt, id, back); } catch (e) { toast(errMsg(e), true); b.disabled = false; } });
     const fx = Rt.querySelector('[data-rx-fix]'); if (fx) fx.onclick = async () => {
@@ -547,12 +574,15 @@ export async function vRecibos(m, ctx) {
     });
   }
   async function compartir(r, Rt) {
-    const nota = Rt.querySelector('[data-rx-share-note]'), txt = 'Recibo X Nº ' + r.numero + ' · ' + pesos(r.total_cents, r.currency) + ' · aprobado por Tesorería (OK Accesorios).';
-    let blob; try { blob = await pdfDe(r); } catch (e) { return toast(errMsg(e), true); }
-    const file = new File([blob], nombrePdf(vistaDe(r)), { type: 'application/pdf' });
+    const nota = Rt.querySelector('[data-rx-share-note]');
+    const v = r.borrador ? r : vistaDe(r);
+    const { titulo, texto:txt } = textoCompartir(v);
+    let blob; try { blob = v.borrador ? await reciboPdf(v) : await pdfDe(r); } catch (e) { return toast(errMsg(e), true); }
+    if (!nota.isConnected) return;
+    const file = new File([blob], nombrePdf(v), { type: 'application/pdf' });
     try {
       if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Recibo X Nº ' + r.numero, text: txt });
+        await navigator.share({ files: [file], title: titulo, text: txt });
         nota.textContent = 'Se abrió el menú para compartir con el PDF. Elegí WhatsApp y confirmá el destinatario: OK Despacho no puede verificar si se envió.'; return;
       }
     } catch (e) { if (e && e.name === 'AbortError') { nota.textContent = 'Compartir cancelado.'; return; } }
