@@ -33,6 +33,18 @@ const devStore = {
   async listJobs(f: any) { let q = admin.from('dev_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); else q = q.lt('retry_count', 10); return must(await q.order('queued_at').limit(200)) as any[]; },
   async updateJob(id: string, patch: any) { must(await admin.from('dev_email_jobs').update(patch).eq('id', id)); }
 };
+// Recibos digitales (23/12): rec_email_jobs en cola o con error (hasta 10 intentos). Adjunta el PDF definitivo guardado (depósito privado rec-files).
+const recStore = {
+  async listJobs(f: any) { let q = admin.from('rec_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); else q = q.lt('retry_count', 10); return must(await q.order('queued_at').limit(200)) as any[]; },
+  async receiptFor(j: any) {
+    const r = must(await admin.from('rec_receipts').select('*').eq('id', j.receipt_id).single()) as any;
+    const p = r.resolved_by ? must(await admin.from('profiles').select('full_name').eq('id', r.resolved_by).maybeSingle()) as any : null;
+    if (!r.pdf_path) return { r: { ...r, resolved_by_name: p?.full_name }, pdf: null };
+    const f = await admin.storage.from('rec-files').download(r.pdf_path); if (f.error) throw new Error('PDF: ' + f.error.message);
+    return { r: { ...r, resolved_by_name: p?.full_name }, pdf: { file_name: 'Recibo_X_' + String(r.number).padStart(7, '0') + '.pdf', bytes: new Uint8Array(await f.data.arrayBuffer()) } };
+  },
+  async updateJob(id: string, patch: any) { must(await admin.from('rec_email_jobs').update(patch).eq('id', id)); }
+};
 const sheetStore = {
   async listJobs() { return must(await admin.from('sheet_email_jobs').select('*').in('status', ['QUEUED', 'ERROR']).lt('retry_count', 5)) as any[]; },
   async pdfFor(j: any) { const p = must(await admin.from('route_pdfs').select('*').eq('route_id', j.route_id).eq('route_version', j.route_version).single()) as any;
@@ -79,7 +91,7 @@ const sendInspectionGmail = inspectionGmailSender({
 });
 const deps = {
   mailBatchLimit:()=>provider.batchLimit(),
-  cronSecret: Deno.env.get('CRON_SECRET') ?? '', appUrl: (Deno.env.get('APP_URL') ?? '').replace(/\/$/, ''), store, customerStore, devStore, sheetStore, inspStore, provider, sendInspectionGmail,
+  cronSecret: Deno.env.get('CRON_SECRET') ?? '', appUrl: (Deno.env.get('APP_URL') ?? '').replace(/\/$/, ''), store, customerStore, devStore, recStore, sheetStore, inspStore, provider, sendInspectionGmail,
   inlineLogo: inlineLogoFrom(logoModule),   // RC4.1: logo del Recibido Conforme embebido por CID (no depende de APP_URL)
   async sheetVia() { const r = must(await admin.from('notification_settings').select('sheet_email_via').eq('id', 'DEFAULT').single()) as any; return r && r.sheet_email_via || 'RESEND'; },
   async queueSheetEmails() { must(await admin.rpc('queue_sheet_emails', { p_day: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Mendoza' }).format(new Date()) })); },

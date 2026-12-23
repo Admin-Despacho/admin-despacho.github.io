@@ -249,6 +249,7 @@ export const DemoCom = {
   _comAdmin(me) { return !!me && me.role === 'ADMIN' && me.status === 'ACTIVO' && !(me.disabled_modules || []).includes('COMERCIAL'); },   // N-V4-01 (= servidor)
   _alarmRole(a, me) {   // N-V4-01 (= _com_alarm_role): papel con el permiso ACTUAL; una asignación histórica no da acceso
     if (!me) return null;
+    if (a.sheet_key === 'RECIBO') return me.id === a.initial_user && hasPerm(me, 'rec.treasury') ? 'TESORERIA' : null;   // 23/12: recibos digitales: SOLO el tesorero (el autor sigue su recibo en Recibos y recibe avisos)
     if (a.cuota_slot) return me.id === a.initial_user && hasPerm(me, 'com.request') ? 'COMERCIAL_CUOTA' : null;   // 16/12: cuotas a cobrar (solo el responsable)
     if (a.review_stage) return me.id === a.initial_user && this._revCan(me) ? 'REVISOR_COMERCIAL' : a.raised_by === me.id && (this.db.com.requests || []).some(q => q.id === a.request_id && q.requested_by === me.id) ? 'SOLICITANTE' : null;   // 15/12
     if (me.id === a.initial_user && hasPerm(me, 'com.approve')) return 'DESTINATARIO_INICIAL';
@@ -580,8 +581,8 @@ export const DemoCom = {
     branch: a.branch, reason: a.reason, raised_by: lab(a.raised_by), raised_at: a.raised_at, initial_user: lab(a.initial_user), escalate_at: a.escalate_at, escalated_at: a.escalated_at,
     escalated_to: (a.escalated_to || []).map(lab), status: a.status, attended_by: lab(a.attended_by), attended_at: a.attended_at, seconds_to_attend: a.seconds_to_attend, version: a.version,
     request: a.request_id ? (() => { const q = this.db.com.requests.find(x => x.id === a.request_id); return q ? { id: q.id, number: q.number, status: q.status } : null; })() : null,
-    revision_comercial: !!a.review_stage, cuotas: a.cuota_items || null, cuota_slot: a.cuota_slot || null,   // 16/12
-    ring: a.status === 'PENDIENTE_ATENCION' && (!a.cuota_slot || me.id === a.initial_user) && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && (!!a.cuota_slot || hasPerm(me, 'com.approve') || (a.review_stage && this._revCan(me))) && (!a.chain || this._alarmTurn(a, Date.now()).user === me.id),
+    revision_comercial: !!a.review_stage, cuotas: a.cuota_items || null, cuota_slot: a.cuota_slot || null, receipt_id: a.receipt_id || null,   // 16/12 · 23/12: recibo
+    ring: a.status === 'PENDIENTE_ATENCION' && (!a.cuota_slot || me.id === a.initial_user) && (me.id === a.initial_user || (a.escalated_to || []).includes(me.id)) && (!!a.cuota_slot || (a.sheet_key === 'RECIBO' && hasPerm(me, 'rec.treasury')) || hasPerm(me, 'com.approve') || (a.review_stage && this._revCan(me))) && (!a.chain || this._alarmTurn(a, Date.now()).user === me.id),
     circuito: a.chain ? (() => { const tu = this._alarmTurn(a, Date.now()); return { turno: lab(tu.user), siguiente: lab(tu.next), segundos: a.chain_step, cambia_a_las: tu.cambia, nueva_solicitud: true }; })() : null,
     can_attend: a.status === 'PENDIENTE_ATENCION' && !!this._alarmRole(a, me) && this._alarmRole(a, me) !== 'SOLICITANTE' }; },
   // ALARMA URGENTE DESDE LA SOLICITUD (= servidor 001300): sesión/rol → idempotencia → solicitud → PENDIENTE → motivo → UNA activa por solicitud → alta

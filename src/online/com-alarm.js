@@ -15,7 +15,7 @@ const ST = { PENDIENTE_ATENCION: 'PENDIENTE DE ATENCIÓN', ATENDIDA: 'ATENDIDA',
 const nm = s => String(s || '').split(' — ')[0];
 // etapa de una alarma: en las de NUEVA SOLICITUD (circuito titular → Gabriela → Wilfredo) cada turno es una etapa nueva
 const etapa = a => a.id + ':' + (a.circuito ? 'T' + a.circuito.cambia_a_las : a.escalated_at ? 'E' : 'I');
-const titulo = a => a && a.cuota_slot ? 'COBRO DE CUOTA' : a && a.revision_comercial ? 'REVISIÓN COMERCIAL · NUEVA SOLICITUD' : a && a.circuito ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE';   // 15/12: etapa de revisión comercial
+const titulo = a => a && a.sheet_key === 'RECIBO' ? 'RECIBO PARA TESORERÍA' : a && a.cuota_slot ? 'COBRO DE CUOTA' : a && a.revision_comercial ? 'REVISIÓN COMERCIAL · NUEVA SOLICITUD' : a && a.circuito ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE';   // 15/12: etapa de revisión comercial
 const vis = el => !!el && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 // prioridad 1: bloqueo PIN · prioridad 2: firma / formularios modales críticos (la alarma nunca los tapa)
 const PIN_SEL = '#pinGate';
@@ -132,7 +132,16 @@ function createComAlarm(api, me) {
       '<button type="button" class="al-btn al-ghost" data-al-attend="' + esc(a.id) + '" data-al-v="' + a.version + '">ATENDER</button>' +
       '<small>Atender silencia este aviso. Vuelve a sonar en el próximo horario mientras la cuota no tenga recibo o prórroga.</small></div></div>';
   }
+  // 23/12 · RECIBOS DIGITALES: suena solo para Tesorería; se resuelve en Autorizaciones → Recibos (atender no aprueba)
+  function reciboCard(a) {
+    return '<div class="al-card" data-al-recibo><div><b>' + esc(a.order_ref) + '</b> · ' + esc(a.client || '') + (a.branch ? ' · ' + esc(a.branch === 'SAN_JUAN' ? 'San Juan' : a.branch === 'MONTECASEROS' ? 'Montecaseros' : a.branch) : '') + '</div>' +
+      '<div>Cargó: <b>' + esc(nm(a.raised_by)) + '</b> a las ' + hhmm(a.raised_at) + '</div>' +
+      '<div class="al-foot"><button type="button" class="al-btn al-main" data-al-rec="' + esc(a.receipt_id || '') + '">ABRIR RECIBOS</button>' +
+      '<button type="button" class="al-btn al-ghost" data-al-attend="' + esc(a.id) + '" data-al-v="' + a.version + '">ATENDER</button>' +
+      '<small>Atender no aprueba: el recibo se aprueba, devuelve o rechaza en Recibos.</small></div><div class="al-reason">' + esc(a.reason) + '</div></div>';
+  }
   function card(a) {
+    if (a.sheet_key === 'RECIBO') return reciboCard(a);
     if (a.cuota_slot) return cuotaCard(a);
     const largo = String(a.reason || '').length > 160;
     return '<div class="al-card"><div><b>' + esc(a.number) + '</b> · ' + (a.sheet_key === 'AUTORIZACION' ? 'autorización' : 'pedido') + ' <b>' + esc(a.order_ref) + '</b> · ' + esc(a.client || 'cliente sin identificar') +
@@ -182,7 +191,7 @@ function createComAlarm(api, me) {
         '<button type="button" class="al-btn al-main" data-al-expand>VER Y ATENDER</button></div>';
     } else if (ring.length) {
       h += '<div class="al-wrap" role="alertdialog" aria-live="assertive" aria-label="Aprobación comercial urgente" data-al-panel><div class="al-in">' +
-        '<div class="al-head"><div class="al-title">⚠ ' + (ring.every(a => a.cuota_slot) ? 'COBRO DE CUOTA' : ring.every(a => a.revision_comercial) ? 'REVISIÓN COMERCIAL · NUEVA SOLICITUD' : ring.every(a => a.circuito || a.revision_comercial) ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE') + (ring.length > 1 ? ' (' + ring.length + ')' : '') + '</div>' +
+        '<div class="al-head"><div class="al-title">⚠ ' + (ring.every(a => a.sheet_key === 'RECIBO') ? 'RECIBO PARA TESORERÍA' : ring.every(a => a.cuota_slot) ? 'COBRO DE CUOTA' : ring.every(a => a.revision_comercial) ? 'REVISIÓN COMERCIAL · NUEVA SOLICITUD' : ring.every(a => a.circuito || a.revision_comercial) ? 'NUEVA SOLICITUD COMERCIAL' : 'APROBACIÓN COMERCIAL URGENTE') + (ring.length > 1 ? ' (' + ring.length + ')' : '') + '</div>' +
         '<button type="button" class="al-btn al-ghost" data-al-min title="Libera la pantalla; la alarma sigue pendiente (Escape)">MINIMIZAR (sigue pendiente)</button></div>' +
         '<div class="al-list" data-al-list tabindex="-1">' + ring.map(card).join('') + (more ? '<div class="al-card"><b>… y ' + more + ' alarma(s) más pendiente(s)</b>: se muestran al atender estas.</div>' : '') + '</div>' +
         '<div class="al-foot">' + (S.soundBlocked ? '<button type="button" class="al-btn al-main" data-al-sound>🔊 ACTIVAR SONIDO</button><small>El navegador bloquea el sonido hasta que toques la pantalla.</small>' : '') +
@@ -209,6 +218,7 @@ function createComAlarm(api, me) {
     host.querySelectorAll('[data-al-attend]').forEach(b => b.onclick = () => attend(b.dataset.alAttend, Number(b.dataset.alV), b));
     const mb = host.querySelector('[data-al-min]'); if (mb) mb.onclick = () => { S.minimized = true; render(); };
     // abrir la autorización vinculada DESDE la alarma (no registra atención; el aviso queda minimizado y pendiente)
+    host.querySelectorAll('[data-al-rec]').forEach(b => b.onclick = () => { S.minimized = true; location.hash = '#/autorizaciones?v=recibos' + (b.dataset.alRec ? '&recibo=' + encodeURIComponent(b.dataset.alRec) : ''); render(); });   // 23/12: no registra atención
     host.querySelectorAll('[data-al-cuotas]').forEach(b => b.onclick = () => { S.minimized = true; location.hash = '#/autorizaciones?v=cuotas'; render(); });   // 16/12: no registra atención
     host.querySelectorAll('[data-al-open-req]').forEach(b => b.onclick = () => { S.minimized = true; location.hash = '#/autorizaciones?alarma_sol=' + encodeURIComponent(b.dataset.alOpenReq); render(); });
     const xb = host.querySelector('[data-al-expand]'); if (xb) xb.onclick = () => { S.minimized = false; render(); };

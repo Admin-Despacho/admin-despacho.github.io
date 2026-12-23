@@ -40,14 +40,15 @@ export const PERMISSIONS = [
   'requests.create', 'requests.view_team', 'requests.approve_team', 'requests.reject_team', 'requests.observe_team', 'requests.reassign',
   'users.assign_supervisor', 'users.manage_permissions', 'vehicles.view', 'vehicles.service_manage', 'backup.manage',
   'com.request', 'com.approve', 'com.track', 'com.sources.upload', 'com.review', 'com.view_all',   // Autorizaciones comerciales
-  'dev.register', 'dev.receive', 'dev.control', 'dev.view_all', 'dev.manage'   // Devoluciones (beta 18/12): transportista · depósito · Montecaseros · Administración
+  'dev.register', 'dev.receive', 'dev.control', 'dev.view_all', 'dev.manage',   // Devoluciones (beta 18/12): transportista · depósito · Montecaseros · Administración
+  'rec.create', 'rec.treasury'   // Recibos digitales (23/12): cargar recibos · Tesorería (además, el usuario se elige en Panel General)
 ];
 // Solo Admin General puede otorgarlos (mismo criterio que public.is_sensitive_permission)
 export const SENSITIVE_PERMISSIONS = ['users.manage', 'users.manage_permissions', 'users.assign_supervisor', 'settings.manage', 'credit_notes.manage', 'audit.view', 'backup.manage',
   'identity_docs.view', 'can_manage_commercial_transport_reports', 'routes.manage_all_drafts', 'columns.apply_global'];
 
 export const ROLE_PERMISSIONS = {
-  ADMIN: PERMISSIONS.filter(p => p !== 'routes.receive_internal' && p !== 'com.review' && p !== 'dev.register'),   // devoluciones: Admin recibe, controla y ve todo; registrar es del transportista   // 15/12: Administración INTERVIENE la revisión comercial; no es revisor   // la asignación de hojas se habilita a la persona, nunca por rol
+  ADMIN: PERMISSIONS.filter(p => p !== 'routes.receive_internal' && p !== 'com.review' && p !== 'dev.register' && p !== 'rec.treasury'),   // 23/12: Tesorería de recibos solo por permiso individual   // devoluciones: Admin recibe, controla y ve todo; registrar es del transportista   // 15/12: Administración INTERVIENE la revisión comercial; no es revisor   // la asignación de hojas se habilita a la persona, nunca por rol
   // RC4.1: el Superior ve SU EQUIPO por defecto (routes.view_team); "todas las hojas" (routes.view_all) solo por permiso individual de Admin
   SUPERVISOR_DESPACHO: ['routes.create', 'routes.edit', 'routes.publish', 'routes.cancel', 'routes.assign', 'routes.reassign', 'routes.view_team', 'routes.view_own',
     'internal_routes.manage', 'locations.view', 'signatures.view', 'collections.manage', 'drafts.create', 'drafts.view_own', 'drafts.view_team', 'drafts.manage_team',
@@ -57,8 +58,8 @@ export const ROLE_PERMISSIONS = {
   TRANSPORTISTA: ['routes.view_assigned', 'deliveries.update', 'deliveries.capture_signature'],
   TRANSPORTISTA_INTERNO: ['routes.view_assigned', 'internal_routes.use', 'deliveries.update', 'deliveries.capture_signature'],
   SOLO_LECTURA: ['routes.view_all'],
-  COMERCIAL: ['com.request'],   // Autorizaciones comerciales: crea y consulta SUS solicitudes
-  ENCARGADO_COMERCIAL: ['com.request', 'com.view_all', 'com.review'],   // consulta de todo el módulo + revisión comercial (sin configuración ni aprobación definitiva)
+  COMERCIAL: ['com.request', 'rec.create'],   // Autorizaciones comerciales: crea y consulta SUS solicitudes · 23/12: carga recibos
+  ENCARGADO_COMERCIAL: ['com.request', 'com.view_all', 'com.review', 'rec.create'],   // consulta de todo el módulo + revisión comercial (sin configuración ni aprobación definitiva)
   DEVOLUCIONES_MONTECASEROS: ['dev.control']   // 18/12 · beta: controla y confirma lo que llega a Montecaseros
 };
 // Devoluciones (beta): el transportista registra; Depósito / Despacho recibe los NO ENTREGADOS
@@ -82,7 +83,7 @@ export const MODULE_PERMISSIONS = {
   CONFIGURACION: ['settings.manage', 'carriers.manage', 'vehicles.manage', 'locations.manage', 'credit_notes.manage', 'columns.manage_defaults', 'columns.manage_templates', 'columns.apply_global',
     'vehicle_mileage.edit', 'vehicle_mileage.rules_manage', 'vehicle_mileage.resolve_alerts', 'vehicles.service_manage', 'backup.manage'],
   AUDITORIA: ['audit.view', 'identity_docs.view'],
-  COMERCIAL: ['com.request', 'com.approve', 'com.track', 'com.sources.upload', 'com.review', 'com.view_all']
+  COMERCIAL: ['com.request', 'com.approve', 'com.track', 'com.sources.upload', 'com.review', 'com.view_all', 'rec.create', 'rec.treasury']
 };
 export const moduleOf = perm => MODULES.find(m => MODULE_PERMISSIONS[m].includes(perm)) || null;
 export const roleModules = role => MODULES.filter(m => MODULE_PERMISSIONS[m].some(p => (ROLE_PERMISSIONS[role] || []).includes(p)));

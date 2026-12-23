@@ -1,5 +1,7 @@
 import { usdLabel, parseRate } from './com-usd.js';
 import { vCuotas, vPagos } from './com-cuotas.js';   // 16/12: cuotas a cobrar + comportamiento de pago
+import { vRecibos, menuMas, recAdminHtml, wireRecAdmin } from './rec-ui.js';   // 23/12: recibos digitales (interruptor rec_settings.enabled)
+import { hasPerm } from '../../supabase/functions/_shared/rules.js';
 // AUTORIZACIONES COMERCIALES · pantallas con el DISEÑO APROBADO (HTML de referencia). Liviano para celular: sin librerías,
 // búsqueda en el servidor, sin descargar el padrón ni archivos financieros. El servidor valida TODO (permisos, términos, decisiones).
 import '../styles/com.css';
@@ -212,8 +214,18 @@ async function mount(api, me, host) {
     window.removeEventListener('online',onOnline);window.removeEventListener('offline',onOffline);document.removeEventListener('visibilitychange',onVisible);
     app.remove();window.removeEventListener('okd-com-cleanup',dispose);if(disposeCommercial===dispose)disposeCommercial=null;};
   disposeCommercial=dispose;window.addEventListener('okd-com-cleanup',dispose);
-  let cfg; try { cfg = await api.comConfig(); } catch (e) { $('#comMain').innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; return; }
+  // Permiso individual de recibos sin acceso a la configuración ni datos comerciales.
+  const receiptsOnly = me.role !== 'ADMIN' && !['com.request','com.track','com.approve','com.view_all','com.review'].some(p => hasPerm(me,p))
+    && (hasPerm(me,'rec.create') || hasPerm(me,'rec.treasury'));
+  let cfg; try { cfg = receiptsOnly ? {} : await api.comConfig(); } catch (e) { $('#comMain').innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; return; }
   if(disposed)return;
+  // 23/12 · RECIBOS DIGITALES: UNA consulta al entrar, solo si la persona puede cargar recibos, es Tesorería o Administración.
+  // Sin el servidor actualizado o con el interruptor apagado no aparece nada (comportamiento actual).
+  let rcfg = null;
+  if ((hasPerm(me, 'rec.create') || hasPerm(me, 'rec.treasury') || cfg.is_admin) && api.recConfig) { try { rcfg = await api.recConfig(); } catch (e) { rcfg = null; } }
+  if(disposed)return;
+  const recOn = () => !!(rcfg && rcfg.enabled && (rcfg.can.create || rcfg.can.treasury || rcfg.can.audit));
+  const recLabel = () => '🧾 Recibos' + (rcfg && rcfg.pending ? ' <b class="rx-cnt" data-rx-tabn>' + rcfg.pending + '</b>' : rcfg && rcfg.returned ? ' <b class="rx-cnt warn" data-rx-tabn>' + rcfg.returned + '</b>' : '');
   // la primera pestaña es la OPERATIVA de cada rol (el módulo abre ahí); el Historial va después de las de trabajo
   // 15/12: revisión comercial (revisor / Encargado comercial) y consulta total del Encargado comercial (sin Panel General: no configura)
   const revOn = () => !!(cfg.review && cfg.review.enabled);
@@ -223,6 +235,9 @@ async function mount(api, me, host) {
     (cfg.can_request || cfg.is_admin || cfg.can_view_all) && ['cuotas', '$ Cuotas a cobrar'],   // 16/12: consulta SOLO al abrirla (sin actualización automática propia)
     (cfg.can_request || cfg.is_admin || cfg.can_view_all) && ['pagos', '▦ Comportamiento de pago'],
     cfg.is_admin && ['general', '⚙ Panel General'], (cfg.is_admin || cfg.can_view_all) && ['informes', '▥ Informes']].filter(Boolean);
+  if (recOn()) tabs.splice(Math.min(tabs.length, 1), 0, ['recibos', '🧾 Recibos']);   // 23/12: DESPUÉS de la pestaña operativa del rol (nunca pasa a ser la primera)
+  if (!tabs.length) { $('#comMain').textContent = 'Recibos digitales no disponible. Revisá la conexión y los permisos.'; return; }
+  const plusOn = () => recOn() && (cfg.can_request || (rcfg && rcfg.can.create));   // solapa «+»: SOLO con recibos encendidos (si no, todo igual que hoy)
   const st = { tab: (new URLSearchParams((location.hash.split('?')[1] || '')).get('v')) || tabs[0][0], sel: null, client: null, kpi: null, type: 'FINANCIACION', search: '', open: false, invFilter: 'PENDIENTE' };
   if (!tabs.some(t => t[0] === st.tab)) st.tab = tabs[0][0];
   // HISTORIAL: filtros, alcance y posición se CONSERVAN al abrir un detalle y volver, al cambiar de pestaña y al recargar (sessionStorage, por usuario)
@@ -298,9 +313,13 @@ async function mount(api, me, host) {
     $('#comMain').innerHTML = '<div class="note warn" data-az-locked><b>Tu sesión o tus permisos cambiaron.</b> La información de autorizaciones dejó de mostrarse. Volvé a ingresar o consultá a Administración.</div>';
     setConn(false, { code: 'FORBIDDEN', message: 'Acceso denegado por el servidor' });
   }
-  const nav = () => { $('#comNav').innerHTML = tabs.map(([k, l]) => '<button type="button" class="tab ' + (st.tab === k ? 'active' : '') + '" data-tab="' + k + '">' + l + '</button>').join('') +
+  const nav = () => { $('#comNav').innerHTML = (plusOn() ? '<button type="button" class="tab rx-plus" id="comPlus" aria-haspopup="dialog" aria-label="Cargar nueva solicitud o nuevo recibo" title="Cargar">+</button>' : '') +
+    tabs.map(([k, l]) => '<button type="button" class="tab ' + (st.tab === k ? 'active' : '') + '" data-tab="' + k + '">' + (k === 'recibos' ? recLabel() : l) + '</button>').join('') +
     '<button type="button" class="tab" id="comBell" title="Avisos">🔔 <span id="comBellN">0</span></button>';
-    host.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { st.tab = b.dataset.tab; st.sel = null; nav(); render(); }); $('#comBell').onclick = showBell; };
+    host.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { st.tab = b.dataset.tab; st.sel = null; nav(); render(); }); $('#comBell').hidden = receiptsOnly; $('#comBell').onclick = showBell;
+    const plus = $('#comPlus'); if (plus) plus.onclick = () => menuMas($('#comModal'), { solicitud: !!cfg.can_request, recibo: !!(rcfg && rcfg.can.create),
+      onSolicitud: () => { st.tab = 'comercial'; st.sel = null; nav(); render(); },   // el formulario comercial REAL (avisos, revisión, E-CHEQ, alarmas y permisos de siempre)
+      onRecibo: () => { st.tab = 'recibos'; st.rec = Object.assign(st.rec || {}, { sub: 'carga', draft: null, sel: null, nuevo: true }); nav(); render(); } }); };
   // ---------- campana: avisos internos (y alerta de escritorio si el navegador lo permite) ----------
   let seen = new Set(), bellItems = [];
   async function pollBell(first) {
@@ -334,6 +353,11 @@ async function mount(api, me, host) {
       if (st.tab === 'general') return await vGeneral(m, viewSeq);
       if (st.tab === 'informes') return await vInformes(m, viewSeq);
       if (st.tab === 'preaprob') return await vPre(m, viewSeq);
+      if (st.tab === 'recibos' && recOn()) {   // 23/12: recibos digitales (módulo aparte)
+        const rctx = { api, me, rcfg, toast, state: st, modal: () => $('#comModal'), dead: () => disposed || st.locked || st.viewSeq !== viewSeq,
+          fail: e => { if (isForbidden(e)) lockOut(); else if (!disposed) m.innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; } };
+        const r = await vRecibos(m, rctx); if (rctx.rcfg !== rcfg) { rcfg = rctx.rcfg; nav(); } return r;
+      }
       if (st.tab === 'cuotas' || st.tab === 'pagos') {   // 16/12: cuotas a cobrar / comportamiento de pago (módulo aparte)
         const cctx = { api, me, cfg, toast, state: st, modal: () => $('#comModal'), dead: () => disposed || st.locked || st.viewSeq !== viewSeq,
           fail: e => { if (isForbidden(e)) lockOut(); else if (!disposed) m.innerHTML = '<div class="note warn">' + esc(errMsg(e)) + '</div>'; } };
@@ -897,7 +921,7 @@ async function mount(api, me, host) {
       '<button class="btn primary" type="button" id="sSave">Guardar parámetros</button></section>' +
       '<section class="card"><div class="sectionhead"><h2>Aprobadores por canal</h2></div>' + Object.keys(CH).map(k => '<label class="field"><span>' + CH[k] + '</span><select data-route="' + k + '">' + opts((c.routing.find(x => x.channel_key === k) || {}).approver_user_id) + '</select></label>').join('') +
       '<p class="micro">Los Administradores Generales activos pueden resolver también las pendientes de cualquier aprobador (suplencia registrada).</p></section></div>' +
-      hoursPanel(hrs) + quotaPanel(quo) +
+      hoursPanel(hrs) + quotaPanel(quo) + recAdminHtml(rcfg) +
       '<section class="card" style="margin-top:14px"><div class="sectionhead"><h2>Usuarios Comerciales · sucursal o cartera</h2></div><div class="tablewrap"><table class="tbl"><thead><tr><th>Usuario</th><th>Canal</th><th>Sucursal / cartera</th><th></th></tr></thead><tbody>' +
       (c.assignments || []).map(u => '<tr data-u="' + esc(u.user_id) + '"><td>' + esc(u.name) + '</td><td><select data-ch><option value="SUCURSAL"' + (u.channel === 'SUCURSAL' ? ' selected' : '') + '>Sucursal</option><option value="CARTERA"' + (u.channel === 'CARTERA' ? ' selected' : '') + '>Cartera</option></select></td>' +
         '<td><select data-br><option value="MONTECASEROS"' + (u.branch === 'MONTECASEROS' ? ' selected' : '') + '>Montecaseros</option><option value="SAN_JUAN"' + (u.branch === 'SAN_JUAN' ? ' selected' : '') + '>San Juan</option></select> <input class="input" data-ca placeholder="Cartera (p. ej. Hernán)" value="' + esc(u.cartera_label || '') + '"></td><td><button class="btn outline" type="button" data-asg>Guardar</button></td></tr>').join('') +
@@ -938,6 +962,8 @@ async function mount(api, me, host) {
     };
     if (rv) wireRevPanel(rv, () => vGeneral(m));
     wireHours(host, api, toast, errMsg, () => vGeneral(m)); wireQuota(host, api, toast, errMsg, () => vGeneral(m), quo && quo.month);
+    wireRecAdmin(host, api, toast, async () => { try { rcfg = await api.recConfig(); } catch (e) { } const on = recOn(), had = tabs.some(t => t[0] === 'recibos');   // 23/12
+      if (on && !had) tabs.splice(Math.min(tabs.length, 1), 0, ['recibos', '🧾 Recibos']); if (!on && had) tabs.splice(tabs.findIndex(t => t[0] === 'recibos'), 1); nav(); vGeneral(m); });
     $('#sSave').onclick = async () => { try { cfg.settings = await api.comSetSettings({ kpi_months: Number($('#sMonths').value), floor_pct: Number($('#sFloor').value), ceiling_pct: Number($('#sCeil').value), kpi_partial_rule: $('#sRule').value, kpi_source_verified: $('#sVerified').checked }); toast('Parámetros guardados.'); } catch (e) { toast(errMsg(e), true); } };
     host.querySelectorAll('[data-route]').forEach(sel => sel.onchange = async () => { try { await api.comSetRouting(sel.dataset.route, sel.value || null); toast('Aprobador actualizado.'); } catch (e) { toast(errMsg(e), true); render(); } });
     host.querySelectorAll('[data-asg]').forEach(b => b.onclick = async () => { const tr = b.closest('tr'); try { await api.comSetAssignment(tr.dataset.u, tr.querySelector('[data-ch]').value, tr.querySelector('[data-br]').value, tr.querySelector('[data-ca]').value); toast('Asignación guardada.'); } catch (e) { toast(errMsg(e), true); } });
@@ -1200,7 +1226,7 @@ async function mount(api, me, host) {
       const seen = new Set(st.alh.items.map(x => x.id)); st.alh.items = st.alh.items.concat((r.items || []).filter(x => !seen.has(x.id))); st.alh.cursor = r.next_cursor; st.alh.more = !!r.has_more;
       const y = window.scrollY; st.alhKeep = true; try { await vInformes(m); } finally { st.alhKeep = false; } window.scrollTo(0, y); } catch (e) { toast(errMsg(e), true); } };
   }
-  nav(); await render(); try { await pollBell(true); } catch (e) { if (isForbidden(e)) lockOut(); else setConn(false, e); }
+  nav(); await render(); if (receiptsOnly) return { render, state: st }; try { await pollBell(true); } catch (e) { if (isForbidden(e)) lockOut(); else setConn(false, e); }
   if (disposed || st.locked) return { render, state: st };
   if (navigator.onLine === false) setConn(false, { message: 'el dispositivo no tiene conexión' });
   ticker = startWaitTicker(app, alive, () => skew);

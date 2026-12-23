@@ -141,7 +141,7 @@ const MODULE_ROUTES = {
   '#/auditoria': { ok: me => hasPerm(me, 'audit.view'), open: async me => (await adminUi()).openAudit(api, me) },
   // Comunicaciones internas (módulo separado): el servidor valida cada operación; el menú solo refleja los permisos efectivos
   // Autorizaciones comerciales (módulo separado): se carga SOLO al entrar; el servidor valida cada operación
-  '#/autorizaciones': { ok: me => ['com.request', 'com.approve', 'com.track'].some(p => hasPerm(me, p)) || me.role === 'ADMIN', open: async me => { const [a, c] = await Promise.all([adminUi(), import('./online/com-ui.js')]); return c.openCom(api, me, a.frameFor); } },
+  '#/autorizaciones': { ok: me => ['com.request', 'com.approve', 'com.track', 'rec.create', 'rec.treasury'].some(p => hasPerm(me, p)) || me.role === 'ADMIN', open: async me => { const [a, c] = await Promise.all([adminUi(), import('./online/com-ui.js')]); return c.openCom(api, me, a.frameFor); } },
   '#/comunicaciones': { ok: me => hasPerm(me, 'comms.view'), open: async me => { const [a, c] = await Promise.all([adminUi(), import('./online/comms-ui.js')]); return c.openComms(api, me, a.frameFor); } },
   // Devoluciones (beta 18/12): Depósito / Despacho, Devoluciones Montecaseros y Administración; el servidor valida cada operación
   '#/devoluciones': { ok: me => ['dev.receive', 'dev.control', 'dev.view_all', 'dev.manage'].some(p => hasPerm(me, p)), open: async me => { const [a, d] = await Promise.all([adminUi(), import('./online/dev-ui.js')]); return d.openDev(api, me, a.frameFor); } },
@@ -411,7 +411,7 @@ async function route() {
       const { mountDevHome } = await import('./online/dev-ui.js'); await mountDevHome(api, me);
       return;
     }
-    if ((hasPerm(me, 'com.request') || hasPerm(me, 'com.approve')) && !hasPerm(me, 'routes.view_assigned')) {   // Comercial / aprobador sin panel: DIRECTO a Autorizaciones (optimizado para celular)
+    if ((hasPerm(me, 'com.request') || hasPerm(me, 'com.approve') || hasPerm(me, 'rec.create') || hasPerm(me, 'rec.treasury')) && !hasPerm(me, 'routes.view_assigned')) {   // Comercial / aprobador sin panel: DIRECTO a Autorizaciones (optimizado para celular)
       const chip = $('#np-who'); chip.innerHTML = esc(me.full_name) + ' · <b>' + esc(ROLE_LABEL[me.role] || me.role) + '</b>'; chip.onclick = () => openAccount(api, me, logout);
       $('#np-logout').onclick = logout;
       const { mountComHome } = await import('./online/com-ui.js'); await mountComHome(api, me);

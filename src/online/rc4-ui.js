@@ -41,7 +41,7 @@ export function roleNav(me) {
     ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO'].includes(me.role) && ['#/inspecciones', 'Inspecciones'],   // V4.25
     (hasPerm(me, 'columns.view') || hasPerm(me, 'vehicle_mileage.view')) && ['#/config-operativa', 'Configuración operativa'],
     hasPerm(me, 'comms.view') && ['#/comunicaciones', 'Comunicaciones'],
-    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve')) && ['#/autorizaciones', 'Autorizaciones comerciales'],
+    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve') || hasPerm(me, 'rec.create') || hasPerm(me, 'rec.treasury')) && ['#/autorizaciones', 'Autorizaciones comerciales'],
     devMenu(me)].filter(Boolean);
   return [
     ['#/dashboard', 'Dashboard'], ['#/nueva-hoja', 'Nueva hoja / Preparar hoja'], ['#/despacho', 'Despacho'], ['#/borradores', hasPerm(me, 'drafts.manage_all') ? 'Borradores de despacho' : 'Mis borradores'],
@@ -51,7 +51,7 @@ export function roleNav(me) {
     ['ADMIN', 'SUPERVISOR_DESPACHO', 'OPERARIO_DEPOSITO'].includes(me.role) && ['#/inspecciones', 'Inspecciones'],   // V4.25
     hasPerm(me, 'columns.view') && ['#/config-operativa', 'Columnas predeterminadas'],
     hasPerm(me, 'comms.view') && ['#/comunicaciones', 'Comunicaciones'],
-    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve')) && ['#/autorizaciones', 'Autorizaciones comerciales'],
+    (hasPerm(me, 'com.track') || hasPerm(me, 'com.approve') || hasPerm(me, 'rec.create') || hasPerm(me, 'rec.treasury')) && ['#/autorizaciones', 'Autorizaciones comerciales'],
     devMenu(me)].filter(Boolean);
 }
 // Devoluciones (beta): Depósito / Despacho la ve solo con la beta encendida (Administración siempre, para encenderla)
@@ -547,6 +547,7 @@ export async function openOperationalConfig(api, me, frame, plantillasSection) {
 
 // ===================== PERMISOS DE UN USUARIO (Admin) =====================
 export const PERM_GROUPS = [
+  ['Recibos digitales', ['rec.create']],
   ['Comunicaciones', ['comms.view', 'comms.collaborators_manage', 'comms.compose', 'comms.schedule', 'comms.test_send', 'comms.gmail_manage']],
   ['Hojas', ['routes.create', 'routes.edit', 'routes.publish', 'routes.cancel', 'routes.assign', 'routes.reassign', 'routes.view_all', 'routes.view_team', 'routes.view_own', 'routes.receive_internal', 'routes.manage_all_drafts']],
   ['Borradores', ['drafts.create', 'drafts.view_own', 'drafts.view_team', 'drafts.manage_team']],
@@ -558,6 +559,7 @@ export const PERM_GROUPS = [
   ['Administración', ['settings.manage', 'credit_notes.manage', 'audit.view', 'backup.manage', 'identity_docs.view', 'collections.manage', 'internal_routes.manage', 'locations.manage', 'can_view_commercial_transport_reports', 'can_manage_commercial_transport_reports']]
 ];
 export const PERM_LABEL = {
+  'rec.create': 'Cobrar digitalmente',
   'routes.create': 'Crear / preparar hojas', 'routes.edit': 'Editar hojas', 'routes.publish': 'Publicar hojas', 'routes.cancel': 'Cancelar hojas', 'routes.assign': 'Asignar transportista / responsable / vehículo',
   'routes.reassign': 'Reasignar', 'routes.view_all': 'Ver todas las hojas', 'routes.view_team': 'Ver hojas del equipo', 'routes.view_own': 'Ver hojas propias', 'routes.receive_internal': 'Permitir asignación de hojas de ruta', 'comms.view': 'Comunicaciones: consultar', 'comms.collaborators_manage': 'Comunicaciones: administrar colaboradores', 'comms.compose': 'Comunicaciones: redactar y compartir', 'comms.schedule': 'Comunicaciones: programar, pausar y cancelar', 'comms.test_send': 'Comunicaciones: enviar pruebas', 'comms.gmail_manage': 'Comunicaciones: administrar la conexión Gmail', 'routes.manage_all_drafts': 'Gestionar TODOS los borradores',
   'drafts.create': 'Crear borradores', 'drafts.view_own': 'Ver borradores propios', 'drafts.view_team': 'Ver borradores del equipo', 'drafts.manage_team': 'Gestionar borradores del equipo',

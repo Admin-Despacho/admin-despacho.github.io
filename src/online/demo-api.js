@@ -45,7 +45,7 @@ export function demoSeed() {
       u('u-com-hernan', 'Hernán Arcar', 'hernan@okdespacho.demo', 'COMERCIAL', 'ACTIVO', [], 8),
       u('u-com-maxi', 'Maxi Revisión Demo', 'maxi@okdespacho.demo', 'COMERCIAL', 'ACTIVO', [], 8),   // 15/12: revisión comercial (demo, ficticio)
       u('u-com-encargado', 'Encargado Comercial Demo', 'encargado@okdespacho.demo', 'ENCARGADO_COMERCIAL', 'ACTIVO', [], 8),
-      Object.assign(u('u-wilfredo', 'Wilfredo Guzmán', 'wilfredo@okdespacho.demo', 'SOLO_LECTURA', 'ACTIVO', [], 8), { permission_overrides: { 'com.approve': true } }),
+      Object.assign(u('u-wilfredo', 'Wilfredo Guzmán', 'wilfredo@okdespacho.demo', 'SOLO_LECTURA', 'ACTIVO', [], 8), { permission_overrides: { 'com.approve': true, 'rec.treasury': true } }),   // 23/12: Tesorería de recibos (demo)
       u('u-franco', 'Franco Gutiérrez', 'franco@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),
       u('u-gabriela', 'Gabriela Brandani', 'gabriela@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),
       u('u-operario', 'Operario Depósito', 'operario@okdespacho.demo', 'OPERARIO_DEPOSITO', 'ACTIVO', [], 8),
@@ -84,7 +84,7 @@ export class DemoApi {
   _user(id) { return this.db.users.find(x => x.id === id); }
   _activeRoutes(id) { return this.db.routes.filter(r => r.responsable_id === id && ['BORRADOR', 'PUBLICADA', 'EN_CURSO'].includes(r.operational_status)); }
   _audit(actor, action, target, before, after) { this.db.audit.push({ at: new Date().toISOString(), actor_id: actor ? actor.id : null, action, target_id: target || null, before: before || null, after: after || null }); }
-  reset() { this.db = demoSeed(); this._save(); try { this.storage && this.storage.removeItem('okd_online_demo_dev_v1'); } catch (e) { } this.signOut(); }   // 18/12: también Devoluciones (beta)
+  reset() { this.db = demoSeed(); this._save(); try { this.storage && this.storage.removeItem('okd_online_demo_dev_v1'); this.storage && this.storage.removeItem('okd_online_demo_v2_rec_files'); this.__recFiles = null; } catch (e) { } this.signOut(); }   // 18/12: también Devoluciones (beta)
 
   // Sesión: si Administración cerró las sesiones del usuario, la sesión vieja deja de valer.
   async getSession() {
