@@ -187,6 +187,9 @@ function details(r, opts = {}) {
   return detailView(r, { ...opts, terms, kpiHtml: opts.kpi && r.kpi ? '<h3 class="az-h3">KPI al momento de la solicitud</h3>' + kpiBox(r.kpi, o && o.amount, true) : '' });
 }
 
+const approvalNotice = '<div class="note warn" data-approval-notice role="note" style="background:#fff5ce;color:#674600;border:1px solid #ebcd69;border-radius:10px;padding:12px 14px;margin:12px 0;line-height:1.45;overflow-wrap:anywhere"><strong style="display:block;margin-bottom:5px">⚠ IMPORTANTE — AUTORIZACIÓN COMERCIAL</strong>El envío de una solicitud <b>NO implica su aprobación.</b><br>Antes de confirmar cualquier condición comercial al cliente, deberá solicitarse la autorización correspondiente y esperar su aprobación definitiva por parte de Administración.<br><b>No se deberán comprometer condiciones comerciales sin autorización previa.</b></div>';
+const approvalReminder = ' El envío no implica aprobación. Esperá la aprobación definitiva de Administración antes de confirmar al cliente.';
+
 export async function openCom(api, me, frame) { const w = frame(me, 'Autorizaciones comerciales', '#/autorizaciones'); return mount(api, me, w); }
 export async function mountComHome(api, me) {
   const np = document.getElementById('noPanel'); const tt = np && np.querySelector('.ttl span'); if (tt) tt.textContent = 'Autorizaciones comerciales';
@@ -342,7 +345,7 @@ async function mount(api, me, host) {
   function recentHtml(mine) {
     const r = st.sel && mine.find(x => x.id === st.sel);
     return '<div class="requests">' + requestList(mine, st.sel) + '</div>' +
-      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, urgent: true, sync: syncText(), actions: r.status === 'DEVUELTA_REVISION' ? correctionHtml(r) : r.status === 'DEVUELTA' ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' : '' }) + '</div>' : '');
+      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, urgent: true, sync: syncText(), actions: r.status === 'DEVUELTA_REVISION' ? correctionHtml(r) : r.status === 'DEVUELTA' ? approvalNotice + '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' : '' }) + '</div>' : '');
   }
   function wireRecent(mine) {
     st.mineSig = signature(mine); st.mine = mine;
@@ -352,7 +355,7 @@ async function mount(api, me, host) {
     if (r) wireUrgent(r, 'comercial');   // «Solicitar aprobación urgente» de SU solicitud (el servidor verifica que sea suya y esté pendiente)
     if (r && r.status === 'DEVUELTA_REVISION') wireCorrection(r, () => refreshRecent(true));
     if (r && r.status === 'DEVUELTA') {
-      const go = async ok => { try { await api.comRespond(r.id, r.version, ok, $('#rComment').value.trim()); toast(ok ? 'Cambios aceptados: la solicitud volvió a Gerencia.' : 'Solicitud retirada.'); await refreshRecent(true); } catch (e) { toast(errMsg(e), true); } };
+      const go = async ok => { try { await api.comRespond(r.id, r.version, ok, $('#rComment').value.trim()); toast(ok ? 'Cambios aceptados: la solicitud volvió a Gerencia.' + approvalReminder : 'Solicitud retirada.'); await refreshRecent(true); } catch (e) { toast(errMsg(e), true); } };
       $('#rAccept').onclick = () => go(true); $('#rWithdraw').onclick = () => go(false);
     }
   }
@@ -388,6 +391,7 @@ async function mount(api, me, host) {
       (st.type === 'FINANCIACION' ? calForm('c', { k: 1, freq: '', first: '', base: arDate() })
         : '<label class="field"><span>VENCIMIENTO DEL E-CHEQ</span><input class="input" type="date" id="cDue" min="' + today + '" max="' + addDays(today, s.cheq_max_days) + '"></label><label class="field"><span>EMISOR (vacío = el mismo cliente)</span><input class="input" id="cIssuer" placeholder="Nombre del emisor"></label><label class="field"><span>CUIT DEL EMISOR</span><input class="input" id="cIssuerCuit" inputmode="numeric" placeholder="Opcional"></label>') +
       '<label class="field spanall"><span>OBSERVACIONES (opcional)</span><textarea class="input" id="cNotes" rows="2" maxlength="600" placeholder="Información adicional para quien autoriza"></textarea></label></div>' +
+      approvalNotice +
       '<button class="btn primary wfull" type="button" id="cSend"' + (a ? '' : ' disabled') + '>' + (st.type === 'FINANCIACION' && revOn() && !cfg.review.absent_now && cfg.review.reviewer && String(cfg.review.reviewer).split(' — ')[0] !== me.full_name ? 'Enviar solicitud a revisión de ' + esc(String(cfg.review.reviewer).split(' — ')[0]) : 'Enviar solicitud a ' + esc(a && a.approver ? String(a.approver).split(' — ')[0] : 'aprobación')) + '</button>' +
       '<p class="micro">El correo al aprobador queda preparado (sin envío real hasta su autorización). La alerta interna le llega al instante.</p></section>' +
       '<section class="card"><div class="sectionhead"><h2>Recientes</h2><button class="btn outline" type="button" id="goHist">▤ Ver historial completo</button></div><div id="cRecent">' + recentHtml(mine) + '</div></section></div>';
@@ -457,7 +461,7 @@ async function mount(api, me, host) {
       const b = $('#cSend'); b.disabled = true;
       try { const res = await api.comCreate(st.type, st.client.id, $('#cOrder').value.trim(), t, $('#cNotes').value.trim(), opFor(JSON.stringify([st.type, st.client.id, $('#cOrder').value.trim(), t, $('#cNotes').value.trim()])));
         st.op = null;
-        toast('Solicitud ' + res.number + ' enviada' + (res.approver ? ' a ' + String(res.approver).split(' — ')[0] : '') + '.'); st.client = null; st.kpi = null; st.search = ''; st.sel = res.id; render(); }
+        toast('Solicitud ' + res.number + ' enviada' + (res.approver ? ' a ' + String(res.approver).split(' — ')[0] : '') + '.' + approvalReminder); st.client = null; st.kpi = null; st.search = ''; st.sel = res.id; render(); }
       catch (e) { toast(errMsg(e), true); b.disabled = false; }
     };
   }
@@ -654,6 +658,7 @@ async function mount(api, me, host) {
           '<label class="field"><span>CUIT DEL EMISOR</span><input class="input" id="vIssuerCuit" inputmode="numeric" value="' + esc(t.issuer_is_client ? '' : (t.issuer_cuit || '')) + '"></label>') +
       '<label class="field spanall"><span>OBSERVACIONES</span><textarea class="input" id="vNotes" rows="2" maxlength="600">' + esc(r.notes || '') + '</textarea></label>' +
       '<label class="field spanall"><span>COMENTARIO PARA LA REVISIÓN (opcional)</span><input class="input" id="vComment" maxlength="300"></label></div>' +
+      approvalNotice +
       '<button class="btn primary wfull" type="button" id="vSend">Reenviar a revisión · ' + esc(r.number) + '</button></div>';
   }
   function wireCorrection(r, after) {
@@ -668,7 +673,7 @@ async function mount(api, me, host) {
       const t = r.kind === 'FINANCIACION' ? { amount, installments: k, first_due: $('#vFirst').value, ...(k > 1 ? { frequency: $('#vFreq').value } : {}) } : { amount, due_date: $('#vDue').value, issuer_name: $('#vIssuer').value.trim(), issuer_cuit: $('#vIssuerCuit').value.trim() };
       const b = $('#vSend'); b.disabled = true;
       try { const x = await api.comReviewResubmit(r.id, r.version, t, $('#vNotes').value.trim(), $('#vComment').value.trim());
-        toast('Solicitud ' + r.number + ' corregida y reenviada' + (x && x.status === 'REVISION' ? ' a revisión comercial.' : ' a Administración.')); box.removeAttribute('data-dirty'); await after(); }
+        toast('Solicitud ' + r.number + ' corregida y reenviada' + (x && x.status === 'REVISION' ? ' a revisión comercial.' : ' a Administración.') + approvalReminder); box.removeAttribute('data-dirty'); await after(); }
       catch (e) { if (isForbidden(e)) { lockOut(); return; } toast(errMsg(e), true); b.disabled = false; if (/CONFLICT/.test(String(e.message))) { box.removeAttribute('data-dirty'); await after(); } }
     };
   }
@@ -1042,6 +1047,7 @@ async function mount(api, me, host) {
           '<label class="field"><span>FECHA DE COBRO</span><input class="input" type="date" data-sim-due required min="' + hoyAR() + '" max="' + masDias(hoyAR(), P.maxDays) + '"></label>' +
           '<label class="field"><span>N.º DE PEDIDO / REFERENCIA</span><input class="input" data-sim-order maxlength="60" placeholder="Opcional"></label>' +
           '<label class="field" data-sim-obs-w><span>OBSERVACIÓN (OPCIONAL)</span><textarea class="input" rows="2" data-sim-obs maxlength="300" placeholder="Información para Administración"></textarea></label>' +
+          '<div data-sim-notice hidden>' + approvalNotice + '</div>' +
           '<div class="row" style="gap:8px"><button class="btn primary" type="submit" data-sim-send>Enviar</button><button class="btn outline" type="button" data-sim-cancel>Cancelar</button></div></form>' : '') +
         '<div class="note good" data-sim-done hidden></div></div></div>';
       const $b = sel => body.querySelector(sel), cuitsOK = d.cuits_aprobados;
@@ -1066,6 +1072,7 @@ async function mount(api, me, host) {
       let modo = null;
       const abrir = m0 => { const r = upd(); modo = m0; const f = $b('[data-sim-form]'); f.hidden = false; $b('[data-sim-ask]').hidden = true; $b('[data-sim-use]').hidden = true;
         $b('[data-sim-title]').textContent = m0 === 'ASK' ? 'Solicitud de autorización de E-CHEQ' : 'Registrar uso de pre-aprobación';
+        $b('[data-sim-notice]').hidden = m0 !== 'ASK';
         $b('[data-sim-obs-w]').hidden = m0 !== 'ASK'; $b('[data-sim-send]').textContent = m0 === 'ASK' ? 'Enviar solicitud' : 'Registrar uso';
         $b('[data-sim-recap]').textContent = d.razon_social + ' · CUIT ' + (d.cuit || '—') + ' · ' + m2(r.monto) + ' · emisor ' + (soloDigitos($b('[data-sim-cuit]').value) || 'sin informar') + (m0 === 'ASK' ? ' · ' + r.motivos.join(' · ') : ' · ✓ aceptado');
         f.scrollIntoView({ block: 'nearest' }); };
@@ -1077,7 +1084,7 @@ async function mount(api, me, host) {
             const nota = ('Pre-aprobación E-CHEQ · promedio ' + (d.n_60 ? m2(d.avg_60) + ' (' + d.n_60 + ' E-CHEQ)' : d.avg_60 != null ? 'autorizado provisorio ' + m2(d.avg_60) : 'sin valores recibidos') + ' · máximo ' + (d.max_allowed != null ? m2(d.max_allowed) + ' (+' + pct(d.margin_pct) + ')' : '—') + ' · motivo: ' + r.motivos.join(' · ') + ($b('[data-sim-obs]').value.trim() ? ' · ' + $b('[data-sim-obs]').value.trim() : '')).slice(0, 600);
             const sig = JSON.stringify(['ECHEQ', id, order, t, nota]); if (!P.op || P.op.sig !== sig) P.op = { sig, id: 'pa-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) };
             const x = await api.comCreate('ECHEQ', id, order, t, nota, P.op.id); P.op = null;
-            $b('[data-sim-form]').hidden = true; const ok = $b('[data-sim-done]'); ok.hidden = false; ok.textContent = '✓ Solicitud ' + (x.number || '') + ' enviada · pendiente de aprobación' + (x.approver ? ' de ' + String(x.approver).split(' — ')[0] : '') + ' · ' + d.razon_social + ' · ' + m2(r.monto);
+            $b('[data-sim-form]').hidden = true; const ok = $b('[data-sim-done]'); ok.hidden = false; ok.textContent = '✓ Solicitud ' + (x.number || '') + ' enviada · pendiente de aprobación' + (x.approver ? ' de ' + String(x.approver).split(' — ')[0] : '') + ' · ' + d.razon_social + ' · ' + m2(r.monto) + approvalReminder;
           } else {
             const sig = JSON.stringify(['USE', id, order, t]); if (!P.op || P.op.sig !== sig) P.op = { sig, id: 'pu-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) };
             const x = await api.comEcheqUse(id, order, t, P.op.id); P.op = null;
