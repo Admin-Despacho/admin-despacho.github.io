@@ -1,58 +1,82 @@
 WEBVTT
 
 1
-00:00:00.450 --> 00:00:03.145
-En Panel General, bajá hasta Alarma urgente.
+00:00:00.450 --> 00:00:03.920
+Cada solicitud nueva hace sonar una alarma roja al aprobador asignado, con el
 
 2
-00:00:03.145 --> 00:00:05.502
-Solo lo configura un Administrador General.
+00:00:03.920 --> 00:00:06.129
+cliente, quién la pidió y hasta qué hora le toca.
 
 3
-00:00:07.402 --> 00:00:11.188
-En Destinatario inicial, elegí quién recibe primero la alarma.
+00:00:08.074 --> 00:00:11.863
+Si nadie la atiende, pasa por turnos de un minuto: el aprobador titular, después
 
 4
-00:00:11.188 --> 00:00:12.929
-En el ejemplo, Wilfredo Guzmán.
+00:00:11.863 --> 00:00:15.132
+Gabriela y Wilfredo, y vuelve a empezar hasta que alguien la atienda.
 
 5
-00:00:14.829 --> 00:00:20.322
-En Escalamiento, marcá los Administradores Generales que reciben la alarma si nadie la atiende en 3 minutos.
+00:00:17.079 --> 00:00:22.328
+Tocá Atender solicitud para cortar los turnos, o Abrir autorización para ir directo a la solicitud.
 
 6
-00:00:20.322 --> 00:00:22.029
-Con Control podés marcar varios.
+00:00:22.328 --> 00:00:23.628
+Atender no es aprobar.
 
 7
-00:00:23.929 --> 00:00:26.241
-Tocá Guardar destinatarios y confirmá.
+00:00:25.528 --> 00:00:28.246
+En Panel General, bajá hasta Alarma urgente.
 
 8
-00:00:26.241 --> 00:00:29.248
-Debajo aparece Guardado, con los destinatarios efectivos.
+00:00:28.246 --> 00:00:30.592
+Solo lo configura un Administrador General.
 
 9
-00:00:31.148 --> 00:00:35.164
-La alarma urgente aparece en rojo arriba de la pantalla, con sonido, y dice quién la
+00:00:32.492 --> 00:00:36.289
+En Destinatario inicial, elegí quién recibe primero la alarma.
 
 10
-00:00:35.164 --> 00:00:35.929
-pidió y por qué.
+00:00:36.289 --> 00:00:37.996
+En el ejemplo, Wilfredo Guzmán.
 
 11
-00:00:37.877 --> 00:00:39.458
-Tocá Atender solicitud.
+00:00:39.896 --> 00:00:45.435
+En Escalamiento, marcá los Administradores Generales que reciben la alarma si nadie la atiende en 3 minutos.
 
 12
-00:00:39.458 --> 00:00:43.126
-Atender no es aprobar: avisa que la estás mirando y corta el escalamiento.
+00:00:45.435 --> 00:00:47.177
+Con Control podés marcar varios.
 
 13
-00:00:45.026 --> 00:00:49.602
-Después decidí como siempre: aprobar, aprobar con cambios, devolver o rechazar.
+00:00:49.077 --> 00:00:51.458
+Tocá Guardar destinatarios y confirmá.
 
 14
-00:00:49.602 --> 00:00:51.355
+00:00:51.458 --> 00:00:54.581
+Debajo aparece Guardado, con los destinatarios efectivos.
+
+15
+00:00:56.481 --> 00:01:00.440
+La alarma urgente aparece en rojo arriba de la pantalla, con sonido, y dice quién la
+
+16
+00:01:00.440 --> 00:01:01.194
+pidió y por qué.
+
+17
+00:01:03.141 --> 00:01:04.710
+Tocá Atender solicitud.
+
+18
+00:01:04.710 --> 00:01:08.332
+Atender no es aprobar: avisa que la estás mirando y corta el escalamiento.
+
+19
+00:01:10.232 --> 00:01:14.796
+Después decidí como siempre: aprobar, aprobar con cambios, devolver o rechazar.
+
+20
+00:01:14.796 --> 00:01:16.515
 Al decidir, la alarma se cierra.
 

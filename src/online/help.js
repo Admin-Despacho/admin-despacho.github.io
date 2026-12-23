@@ -69,6 +69,21 @@ const ANCHORS = [
   { g: 'administracion', id: 'adm-alarma', chapter: 'configurar', tab: 'general', find: () => sectionH2('Alarma urgente') },
   // alarma: el panel rojo que le suena a quien aprueba (cualquier pantalla)
   { g: 'aprobacion', id: 'adm-alarma', chapter: 'atender', find: () => document.querySelector('#comAlarm .al-head h2, #comAlarm .al-title, #comAlarm h2') },
+  // ---------- NOVEDADES (23/12/2026): cuotas, revisión comercial, pre-aprobaciones, Panel General y saldo sin informe ----------
+  { g: 'administracion', id: 'adm-cuotas', tab: 'cuotas', find: () => document.querySelector('#comMain .heading h1') },
+  { g: 'administracion', id: 'adm-cuotas', chapter: 'configurar', tab: 'cuotas', find: () => document.querySelector('#comMain [data-cq-cfg] summary h2') },
+  { g: 'administracion', id: 'adm-cuotas', chapter: 'informe', tab: 'pagos', find: () => document.querySelector('#comMain .heading h1') },
+  { g: 'comercial', id: 'com-cuotas', tab: 'cuotas', find: () => document.querySelector('#comMain .heading h1') },
+  { g: 'comercial', id: 'com-revision', tab: 'gerencia', find: () => { const h = document.querySelector('#comMain .heading h1'); return /^Revisión comercial/.test(txt(h)) ? h : null; } },
+  { g: 'comercial', id: 'com-revision', chapter: 'corregir', find: () => document.querySelector('#comMain [data-rv-fix] h3') },
+  { g: 'comercial', id: 'com-preaprob', tab: 'preaprob', find: () => document.querySelector('#comMain .heading h1') },
+  { g: 'seguimiento', id: 'com-preaprob', chapter: 'consultar', tab: 'preaprob', find: () => document.querySelector('#comMain .heading h1') },
+  { g: 'administracion', id: 'com-preaprob', tab: 'preaprob', find: () => document.querySelector('#comMain .heading h1') },
+  { g: 'administracion', id: 'adm-configurar', chapter: 'revision', tab: 'general', find: () => sectionH2('Revisión comercial previa') },
+  { g: 'administracion', id: 'adm-configurar', chapter: 'horarios', tab: 'general', find: () => sectionH2('Horarios y reemplazos') },
+  { g: 'administracion', id: 'adm-configurar', chapter: 'cupo', tab: 'general', find: () => sectionH2('Cupo de financiación propia') },
+  { g: 'administracion', id: 'adm-configurar', chapter: 'usd', tab: 'general', find: () => sectionH2('Tipo de cambio') },
+  { g: 'deposito', id: 'dep-revisar-importe', chapter: 'cargar', many: true, find: () => builder() ? [...document.querySelectorAll('#operario tr.detail .dfix > b')] : null },
 ];
 // instructivos que dependen del contexto
 const RESOLVE = {

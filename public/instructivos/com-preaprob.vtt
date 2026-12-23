@@ -1,0 +1,86 @@
+WEBVTT
+
+1
+00:00:00.450 --> 00:00:03.760
+En Autorizaciones comerciales, abrí Pre-aprobaciones.
+
+2
+00:00:03.760 --> 00:00:08.648
+Cada cliente tiene una ficha con su promedio de e-cheq y hasta cuánto se acepta sin pedir autorización.
+
+3
+00:00:10.548 --> 00:00:14.764
+Administración toca Importar valores en cartera y elige el Excel de Cianbox.
+
+4
+00:00:14.764 --> 00:00:17.689
+Solo cuentan los e-cheq; los rechazados no suman al promedio.
+
+5
+00:00:19.589 --> 00:00:22.853
+Antes de guardar ves cuántos valores se toman de cada cliente.
+
+6
+00:00:22.853 --> 00:00:24.479
+Tocá Confirmar importación.
+
+7
+00:00:26.379 --> 00:00:31.059
+Con Configurar margen, Administración define cuánto por encima del promedio se acepta.
+
+8
+00:00:31.059 --> 00:00:32.823
+En el ejemplo, 20 por ciento.
+
+9
+00:00:34.723 --> 00:00:38.115
+Solo se aceptan e-cheq emitidos por los CUIT aprobados del cliente.
+
+10
+00:00:38.115 --> 00:00:41.017
+Si es de un tercero, siempre hay que pedir autorización.
+
+11
+00:00:42.917 --> 00:00:48.991
+Cada ficha muestra la vigencia, el promedio de los últimos 60 días, la cantidad de e-cheq y el máximo aceptado.
+
+12
+00:00:48.991 --> 00:00:52.160
+Aprobado en verde; Consultar si no tiene pre-aprobación vigente.
+
+13
+00:00:54.060 --> 00:00:57.835
+Desplegá la ficha, elegí el CUIT del emisor y escribí el importe del e-cheq.
+
+14
+00:00:57.835 --> 00:01:00.772
+Al instante dice si se acepta o si requiere autorización.
+
+15
+00:01:02.672 --> 00:01:07.050
+Si se acepta, tocá Registrar uso, completá el vencimiento y el pedido, y enviá.
+
+16
+00:01:07.050 --> 00:01:09.082
+Queda registrado sin cambiar la vigencia.
+
+17
+00:01:10.982 --> 00:01:14.822
+Si el emisor es un tercero o el importe supera el máximo, dice Requiere
+
+18
+00:01:14.822 --> 00:01:15.526
+autorización.
+
+19
+00:01:17.480 --> 00:01:22.218
+Tocá Solicitar autorización: se arma la solicitud de e-cheq con los datos precargados.
+
+20
+00:01:22.218 --> 00:01:24.100
+Completá el vencimiento y enviá.
+
+21
+00:01:24.100 --> 00:01:25.725
+Va directo a Administración.
+

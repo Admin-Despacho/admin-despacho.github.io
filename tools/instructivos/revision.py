@@ -3,8 +3,9 @@ Uso: python3 tools/instructivos/revision.py <salida.html>   (los videos se refer
 import json, os, re, sys, html
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 CAT = json.loads(re.search(r'export default (\{.*\});', open(os.path.join(ROOT, 'src/online/help-catalog.js')).read(), re.S).group(1))
-ORDEN = ['dep-cargar-informes', 'dep-armar-hoja', 'dep-corregir-borrador', 'dep-publicar', 'dep-consultar-pdf', 'dep-seguimiento',
-         'com-buscar-cliente', 'com-financiacion', 'com-echeq', 'com-kpi', 'com-mis-solicitudes', 'adm-asignar', 'adm-decidir', 'adm-alarma']
+ORDEN = ['dep-cargar-informes', 'dep-armar-hoja', 'dep-revisar-importe', 'dep-corregir-borrador', 'dep-publicar', 'dep-consultar-pdf', 'dep-seguimiento',
+         'com-buscar-cliente', 'com-financiacion', 'com-echeq', 'com-kpi', 'com-mis-solicitudes', 'com-cuotas', 'com-preaprob', 'com-revision',
+         'adm-asignar', 'adm-decidir', 'adm-alarma', 'adm-cuotas', 'adm-configurar']
 GRUPO = lambda i: 'Depósito' if i.startswith('dep') else 'Comercial' if i.startswith('com') else 'Administración y aprobación'
 e = html.escape
 mm = lambda t: f'{int(t // 60)}:{int(t % 60):02d}'

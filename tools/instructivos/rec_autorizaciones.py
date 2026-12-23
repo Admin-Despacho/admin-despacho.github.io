@@ -37,6 +37,9 @@ async def crear(pg, t, buscar, nombre, pedido, importe, cuotas=None, freq=None, 
     if first: await pg.fill('#cFirst', first)
     if due: await pg.fill('#cDue', due)
     await pg.wait_for_timeout(500); await enviar(pg)
+async def sin_alarmas(pg):
+    """Las alarmas automáticas de nueva solicitud (14/12) se atienden fuera de cámara cuando no son el tema del video."""
+    await pg.evaluate('(k)=>{const x=JSON.parse(localStorage.getItem(k)); (x.com.alarms||[]).forEach(a=>{ if(a.status==="PENDIENTE_ATENCION"){ a.status="ATENDIDA"; a.attended_at=new Date().toISOString(); a.attended_by="Demo"; } }); localStorage.setItem(k, JSON.stringify(x));}', KEY)
 async def elegir_sol(pg, texto):
     await pg.locator('#comMain [data-select]', has_text=texto).first.click(); await pg.wait_for_timeout(1500)
 
@@ -45,13 +48,16 @@ async def main():
     try:
         async with async_playwright() as p:
             b = await p.chromium.launch(args=['--lang=es'], env={**os.environ, 'LANGUAGE': 'es_AR', 'LANG': 'es_AR.UTF-8'})   # fechas dd/mm/aaaa como en Argentina
-            ctx = await b.new_context(viewport={'width': VW, 'height': VH}, locale='es-AR', timezone_id='America/Argentina/Mendoza')
+            ctx = await b.new_context(viewport={'width': VW, 'height': VH}, locale='es-AR', timezone_id='America/Argentina/Mendoza', permissions=['notifications'])
             pg = await ctx.new_page(); pg.on('dialog', lambda x: asyncio.ensure_future(x.accept()))
             await pg.goto(f'http://127.0.0.1:{dp.PORT}/'); await pg.evaluate('()=>{localStorage.clear(); sessionStorage.clear()}')
             await entrar(pg, 'comercial.montecaseros@okdespacho.demo')
             # La demo trae e-cheq a 30 días y el KPI deshabilitado: se ajusta COMO PRODUCCIÓN (e-cheq 90 días, KPI provisorio, caso con capital identificado)
             await pg.evaluate(SEED, [KEY, 'ventana', ['aceptacion']])
             await pg.evaluate('(k)=>{const x=JSON.parse(localStorage.getItem(k)); x.com.settings.cheq_max_days=90; x.com.settings.fin_max_days=30; localStorage.setItem(k, JSON.stringify(x));}', KEY)
+            await entrar(pg, 'gabriela@okdespacho.demo')
+            await pg.evaluate('async(m)=>{const A=window.OKD_ONLINE.api; await A.comSetUsd(1200); await A.comFinQuotaSetEnabled(true); await A.comFinQuotaSet(m, 300000000, 10, null)}', HOY.isoformat()[:8] + '01')
+            await entrar(pg, 'comercial.montecaseros@okdespacho.demo')
             await nueva_form(pg)
             R = ['Comercial', 'Administración']
 
@@ -82,6 +88,8 @@ async def main():
             g.capitulo('datos', 'Importe, cuotas y vencimientos')
             await pg.fill('#cOrder', '26950'); await pg.fill('#cAmount', '240000'); await pg.wait_for_timeout(500)
             await g.paso('Pedido e importe', 'Escribí el número de pedido y el importe solicitado, sin puntos. En el ejemplo, 240.000 pesos.', voz='Escribí el número de pedido y el importe solicitado, sin puntos. En el ejemplo, doscientos cuarenta mil pesos.', sel='#cAmount')
+            await g.paso('Pesos y dólares', 'Debajo del importe ves su equivalente en dólares, con la cotización que cargó Administración. Se autoriza siempre en pesos.', sel='#usdLive', oscurecer=False)
+            await g.paso('Cupo del mes', 'El recuadro de cupo muestra cuánto queda del cupo de financiación propia del mes. Es informativo: no bloquea la solicitud.', sel='#comMain [data-quota]', oscurecer=False)
             await pg.select_option('#cInst', '2'); await pg.wait_for_timeout(400); await pg.select_option('#cFreq', 'QUINCENAL'); await pg.wait_for_timeout(400)
             await g.paso('Cuotas y frecuencia', 'Elegí la cantidad de cuotas. Con dos o más, elegí también la frecuencia: semanal, quincenal o mensual.', sel='#cFreq')
             await pg.fill('#cFirst', d(16)); await pg.wait_for_timeout(700)
@@ -97,7 +105,7 @@ async def main():
 
             # ── COMERCIAL · ACEPTACIÓN DE E-CHEQ (hasta 90 días)
             g = Grabador(pg, 'com-echeq', 'Solicitar aceptación de e-cheq', OUT)
-            await nueva_form(pg)
+            await sin_alarmas(pg); await nueva_form(pg)
             g.capitulo('tipo', 'Elegir el tipo y el cliente')
             await g.paso('Elegí Aceptación de e-cheq', 'Tocá Aceptación de e-cheq.', sel='#comMain [data-type="ECHEQ"]')
             await tipo(pg, 'ECHEQ'); await cliente(pg, '30500010912', 'TECNOLOGIA DEL NORTE')
@@ -110,14 +118,14 @@ async def main():
                          voz='Elegí el vencimiento del e-cheq. Puede ser hasta noventa días corridos, el día noventa incluido. En el ejemplo, justo el día noventa.', sel='#cDue')
             await g.paso('Emisor del e-cheq', 'Si el e-cheq lo emite otra persona o empresa, escribí su nombre y su CUIT. Si lo emite el mismo cliente, dejalo vacío.', sel='#cIssuer')
             g.capitulo('enviar', 'Enviar y confirmar')
-            await g.paso('Tocá Enviar solicitud', 'Tocá Enviar solicitud.', sel='#cSend')
+            await g.paso('Tocá Enviar solicitud', 'Tocá Enviar solicitud. El e-cheq va directo a Administración y se carga solo en pesos.', sel='#cSend')
             await enviar(pg)
             await g.paso('Quedó enviada', 'La solicitud aparece en Recientes como Pendiente de aprobación.', sel='#cRecent', oscurecer=False)
             g.guardar(R, 'Autorizaciones · Nueva solicitud', 'Título «Nueva solicitud de autorización» con Aceptación de e-cheq elegida')
 
             # ── COMERCIAL · KPI VENTA SUGERIDA
             g = Grabador(pg, 'com-kpi', 'Interpretar el KPI de venta sugerida', OUT)
-            await nueva_form(pg); await tipo(pg, 'FINANCIACION'); await cliente(pg, '30500010912', 'TECNOLOGIA DEL NORTE')
+            await sin_alarmas(pg); await nueva_form(pg); await tipo(pg, 'FINANCIACION'); await cliente(pg, '30500010912', 'TECNOLOGIA DEL NORTE')
             g.capitulo('leer', 'Leer el KPI')
             await g.paso('Mirá el recuadro KPI', 'Al elegir el cliente aparece el KPI orientativo: lo que el cliente compró con financiación propia, según las cargas diarias de Depósito.', sel='#comMain .kpi-ref-head')
             await g.paso('Capital identificado', 'Arriba ves el capital identificado del período. En el ejemplo, 478.389 pesos.', voz='Arriba ves el capital identificado del período. En el ejemplo, cuatrocientos setenta y ocho mil trescientos ochenta y nueve pesos.', sel='#cKpi')
@@ -131,9 +139,17 @@ async def main():
             await crear(pg, 'FINANCIACION', '28777666', 'GOMEZ ANA', '26952', '900000', cuotas=1, first=d(20))
             await crear(pg, 'FINANCIACION', '30111222', 'PEREZ JUAN', '26953', '150000', cuotas=1, first=d(25))
             await crear(pg, 'ECHEQ', '28777666', 'GOMEZ ANA', '26954', '320000', due=d(45))   # la que el Comercial pide con urgencia
+            await crear(pg, 'FINANCIACION', '30111222', 'PEREZ JUAN', '26955', '180000', cuotas=1, first=d(15))   # la que se devuelve para modificar
 
             # ── APROBACIÓN · REVISAR Y DECIDIR (Wilfredo)
-            await entrar(pg, 'wilfredo@okdespacho.demo'); await pg.wait_for_timeout(1500)
+            await entrar(pg, 'wilfredo@okdespacho.demo'); await pg.wait_for_timeout(3500)
+            ga = Grabador(pg, 'adm-alarma', 'Alarmas de solicitudes: configurar y atender', OUT)
+            ga.capitulo('automatica', 'Alarma automática de cada solicitud nueva')
+            await pg.wait_for_selector('#comAlarm [data-al-attend]', timeout=20000)
+            await ga.paso('Llega la alarma automática', 'Cada solicitud nueva hace sonar una alarma roja al aprobador asignado, con el cliente, quién la pidió y hasta qué hora le toca.', sel='#comAlarm [data-al-attend]', oscurecer=False, centrar=False)
+            await ga.paso('Turnos de un minuto', 'Si nadie la atiende, pasa por turnos de un minuto: el aprobador titular, después Gabriela y Wilfredo, y vuelve a empezar hasta que alguien la atienda.', sel='#comAlarm [data-al-attend]', oscurecer=False, centrar=False)
+            await ga.paso('Atender o abrir', 'Tocá Atender solicitud para cortar los turnos, o Abrir autorización para ir directo a la solicitud. Atender no es aprobar.', sel='#comAlarm [data-al-open-req]', oscurecer=False, centrar=False)
+            await sin_alarmas(pg); await entrar(pg, 'wilfredo@okdespacho.demo'); await pg.wait_for_timeout(2500)
             g = Grabador(pg, 'adm-decidir', 'Revisar y decidir una solicitud', OUT)
             g.capitulo('revisar', 'Revisar la solicitud')
             await g.paso('Abrí Aprobaciones', 'En Autorizaciones, la pestaña Aprobaciones muestra las solicitudes asignadas a vos. Las pendientes están arriba.', sel='#comNav .tab[data-tab="gerencia"]')
@@ -165,6 +181,13 @@ async def main():
             await g.paso('Confirmá', 'Tocá Confirmar decisión.', sel='#dGo', oscurecer=False)
             await pg.click('#dGo'); await pg.wait_for_timeout(2000)
             await g.paso('Quedó rechazada', 'La solicitud queda Rechazada, con el motivo a la vista del Comercial.', sel='#comMain .card', oscurecer=False, centrar=False)
+            g.capitulo('devolver', 'Devolver para modificar')
+            await pg.select_option('#gFilter', index=0); await pg.wait_for_timeout(600); await elegir_sol(pg, '26955')
+            await g.paso('Tocá Devolver', 'Si al Comercial le falta corregir algo, tocá Devolver. La solicitud no se rechaza: vuelve a él para que la modifique.', sel='[data-dec="DEVOLVER"]')
+            await pg.click('[data-dec="DEVOLVER"]'); await pg.wait_for_timeout(900)
+            await pg.fill('#dReason', 'Falta el número de pedido correcto: corregilo y volvé a enviar.'); await pg.wait_for_timeout(300)
+            await g.paso('Explicá qué corregir', 'Escribí qué tiene que corregir y tocá Confirmar decisión. El Comercial la corrige y la vuelve a enviar con el mismo número.', sel='#dReason', oscurecer=False)
+            await pg.click('#dGo'); await pg.wait_for_timeout(2000)
             g.guardar(['Administración (aprobadores)'], 'Autorizaciones · Aprobaciones', 'Título «Aprobaciones recibidas», «Bandeja de solicitudes» y la ventana de cada decisión')
 
             # ── COMERCIAL · MIS SOLICITUDES
@@ -193,8 +216,7 @@ async def main():
             await g.paso('Comprobalo', 'El Comercial lo ve en Nueva solicitud, en Responsable de aprobación, apenas elige el cliente.', sel='#comMain [data-route="SUCURSAL:MONTECASEROS"]', oscurecer=False)
             g.guardar(['Administración'], 'Autorizaciones · Panel General', 'Títulos «Panel General», «Aprobadores por canal» y «Usuarios Comerciales»')
 
-            ga = Grabador(pg, 'adm-alarma', 'Alarma urgente: configurar y atender', OUT)
-            ga.capitulo('configurar', 'Configurar quién recibe la alarma')
+            ga.capitulo('configurar', 'Configurar la alarma urgente')
             await ga.paso('Bajá hasta Alarma urgente', 'En Panel General, bajá hasta Alarma urgente. Solo lo configura un Administrador General.', sel='#alIni', oscurecer=False)
             await pg.select_option('#alIni', label=await pg.evaluate('()=>[...document.querySelector("#alIni").options].find(o=>/Wilfredo/.test(o.text)).text')); await pg.wait_for_timeout(400)
             await ga.paso('Elegí el destinatario inicial', 'En Destinatario inicial, elegí quién recibe primero la alarma. En el ejemplo, Wilfredo Guzmán.', sel='#alIni', oscurecer=False)
@@ -211,7 +233,7 @@ async def main():
             await elegir_sol(pg, '26953')
             await g.paso('Elegí la solicitud', 'Tocá la solicitud del pedido que estás preparando. Ves si está pendiente, aprobada o rechazada.', sel='#comMain [data-select]:has-text("26953")')
             g.capitulo('urgente', 'Pedir aprobación urgente')
-            await g.paso('Tocá Solicitar aprobación urgente', 'Si el cliente está esperando y sigue pendiente, tocá Solicitar aprobación urgente.', sel='#rUrgentBtn')
+            await g.paso('Tocá Solicitar aprobación urgente', 'Cada solicitud nueva ya avisa sola al aprobador. Si esa alarma ya se atendió, sigue pendiente y el cliente está esperando, tocá Solicitar aprobación urgente.', sel='#rUrgentBtn')
             await pg.click('#rUrgentBtn'); await pg.wait_for_timeout(800)
             await pg.fill('#uReason', 'El cliente está en el mostrador esperando para retirar.'); await pg.wait_for_timeout(300)
             await g.paso('Escribí el motivo', 'Escribí el motivo, al menos diez letras, y tocá Confirmar y enviar alarma.', sel='#uGo', oscurecer=False)
@@ -221,7 +243,7 @@ async def main():
 
             # ── APROBACIÓN · ATENDER LA ALARMA (Wilfredo)
             await entrar(pg, 'wilfredo@okdespacho.demo'); await pg.wait_for_timeout(3500)
-            ga.capitulo('atender', 'Atender una alarma')
+            ga.capitulo('atender', 'Atender la alarma urgente')
             await pg.wait_for_selector('#comAlarm [data-al-attend]', timeout=20000)
             await ga.paso('Llega la alarma', 'La alarma urgente aparece en rojo arriba de la pantalla, con sonido, y dice quién la pidió y por qué.', sel='#comAlarm [role=alertdialog]:visible, #comAlarm [role=dialog]:visible, #comAlarm [data-al-attend]:visible', oscurecer=False, centrar=False)
             await ga.paso('Tocá Atender solicitud', 'Tocá Atender solicitud. Atender no es aprobar: avisa que la estás mirando y corta el escalamiento.', sel='#comAlarm [data-al-attend]', oscurecer=False, centrar=False)
@@ -230,7 +252,7 @@ async def main():
             await ga.paso('Decidí en Aprobaciones', 'Después decidí como siempre: aprobar, aprobar con cambios, devolver o rechazar. Al decidir, la alarma se cierra.', sel='[data-dec="APROBAR"]')
             await pg.click('[data-dec="APROBAR"]'); await pg.wait_for_timeout(900); await pg.click('#dGo'); await pg.wait_for_timeout(2000)
 
-            ga.guardar(['Administración'], 'Aviso rojo de la alarma · Autorizaciones · Panel General', 'Aviso rojo de la alarma y título «Alarma urgente» del Panel General')
+            ga.guardar(['Administración (aprobadores)'], 'Aviso rojo de la alarma · Autorizaciones · Panel General', 'Aviso rojo de la alarma y título «Alarma urgente» del Panel General')
 
             # ── COMERCIAL · MIS SOLICITUDES · PEDIR APROBACIÓN URGENTE (alarma de Comercial, main de5e2db)
             await entrar(pg, 'comercial.montecaseros@okdespacho.demo'); await pg.wait_for_selector('#cRecent', timeout=20000); await pg.wait_for_timeout(1500)

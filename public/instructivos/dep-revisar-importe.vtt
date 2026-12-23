@@ -1,0 +1,62 @@
+WEBVTT
+
+1
+00:00:00.450 --> 00:00:02.924
+Escribí el pedido y tocá Buscar y agregar.
+
+2
+00:00:02.924 --> 00:00:07.719
+Si su factura no está en el informe Saldo comprobante, la parada queda con el total a cobrar PENDIENTE.
+
+3
+00:00:09.619 --> 00:00:13.585
+Arriba, Casos para revisar suma esa parada: queda pendiente hasta que cargues el
+
+4
+00:00:13.585 --> 00:00:13.981
+importe.
+
+5
+00:00:15.931 --> 00:00:19.484
+Tocá el estado de la fila, en la columna Estado, para abrir el detalle.
+
+6
+00:00:21.384 --> 00:00:24.752
+El detalle avisa que la factura no está en el Saldo comprobante.
+
+7
+00:00:24.752 --> 00:00:27.551
+Pasa lo mismo con una refacturación pendiente.
+
+8
+00:00:27.551 --> 00:00:30.860
+El importe nunca se toma del informe de Pedidos: lo cargás vos.
+
+9
+00:00:32.760 --> 00:00:36.256
+En Importe de mercadería, escribí lo que el chofer tiene que cobrar.
+
+10
+00:00:36.256 --> 00:00:39.483
+Vacío no es cero: si no hay que cobrar nada, escribí 0.
+
+11
+00:00:41.383 --> 00:00:42.836
+Tocá Guardar importe.
+
+12
+00:00:42.836 --> 00:00:46.807
+La parada queda con Importe guardado por Despacho y el total a cobrar se actualiza.
+
+13
+00:00:48.707 --> 00:00:51.702
+Arriba, el total a cobrar ya incluye el importe que guardaste.
+
+14
+00:00:53.602 --> 00:00:58.456
+Al publicar, el resumen dice que se puede publicar: la parada sale con el importe que cargaste.
+
+15
+00:00:58.456 --> 00:01:01.452
+Mientras el importe esté vacío, la parada queda pendiente.
+
