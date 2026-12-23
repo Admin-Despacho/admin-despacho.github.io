@@ -79,9 +79,20 @@ export const drafts = {
   async put(d) { d.updated_at = new Date().toISOString(); return tx('readwrite', s => s ? s.put(d) : (memo[d.id] = d, { result: d.id })); },
   async del(id) { return tx('readwrite', s => s ? s.delete(id) : (delete memo[id], { result: true })); }
 };
+export function receptor(me) {
+  return { nombre: String(me.full_name || '').trim().slice(0,120), ref: me.id, padron: 'USUARIO' };
+}
+export function elegirEntrega(d, x) {
+  d.entrega = { nombre:x.nombre, padron:x.padron, ref:x.ref, doc:x.doc, detalle:x.detalle, fantasia:x.fantasia, doc_type:x.doc_type };
+  const mail = String(x.email || '').trim();
+  d.email = mailValido(mail) ? mail : '';
+  d.email_sug = d.email || null;
+  if (d.acl) delete d.acl.ENTREGA;
+}
+const mailValido = m => m.length <= 200 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$/.test(m) && !/[.]invalid$/i.test(m);
 export function nuevoBorrador(me, rcfg) {
   return { id: uuid(), owner: me.id, version: null, created_at: new Date().toISOString(), tipo: 'COLABORADOR', branch: (rcfg && rcfg.branch) || 'MONTECASEROS', moneda: 'ARS',
-    entrega: { nombre: '' }, recibe: { nombre: '' }, concepto: '', lineas: [{ medio: 'EFECTIVO', detalle: '', referencia: '', importe: '' }], factura: { numero: '', fecha: '', importe: '' },
+    entrega: { nombre: '' }, recibe: receptor(me), concepto: '', lineas: [{ medio: 'EFECTIVO', detalle: '', referencia: '', importe: '' }], factura: { numero: '', fecha: '', importe: '' },
     adjuntos: [], email: '', email_sug: null, observaciones: '', firmas: {}, op: null };
 }
 // datos que se firman: si cambian, las firmas se invalidan
@@ -104,7 +115,8 @@ export function validarBorrador(d, rcfg) {
     if (l.medio === 'OTRO' && !String(l.detalle || '').trim()) e.push('Renglón ' + (i + 1) + ': en «Otro» indicá el medio.'); });
   const f = d.factura || {}; if ((f.fecha || f.importe) && !String(f.numero || '').trim()) e.push('Factura: falta el número.');
   if (f.importe && !(centavos(f.importe) > 0)) e.push('Factura: el importe no es válido.');
-  if (d.email && !/^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(String(d.email).trim())) e.push('El correo del destinatario no es válido.');
+  if (d.tipo === 'CLIENTE' && !mailValido(String(d.email || '').trim())) e.push('Ingresá un correo válido del cliente. Es obligatorio.');
+  else if (d.email && !/^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(String(d.email).trim())) e.push('El correo del destinatario no es válido.');
   if (rcfg && rcfg.require_signatures && !(d.firmas.ENTREGA && d.firmas.RECIBE)) e.push('Faltan las firmas de quien entrega y de quien recibe.');
   return e;
 }
@@ -279,6 +291,11 @@ export async function vRecibos(m, ctx) {
     form(d, L, Rt);
   }
   function form(d, L, Rt) {
+    const actual = receptor(me);
+    if (d.recibe.nombre !== actual.nombre || (d.recibe.ref && d.recibe.ref !== actual.ref)) {
+      d.firmas = {}; d.sig_fp = null; if (d.acl) delete d.acl.RECIBE;
+    }
+    d.recibe = actual;
     const total = () => totalDe(d.lineas);
     const lineHtml = (l, i) => '<div class="rx-line" data-rx-line="' + i + '"><label class="field"><span>Medio</span><select data-k="medio">' + MEDIOS.map(([k, t]) => '<option value="' + k + '"' + (l.medio === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<label class="field"><span>Importe</span><input class="input" inputmode="decimal" data-k="importe" placeholder="0,00" value="' + esc(l.importe) + '"></label>' +
@@ -292,8 +309,8 @@ export async function vRecibos(m, ctx) {
       (d.devolucion ? '<div class="note warn" data-rx-devmot><b>Tesorería pidió corregir:</b> ' + esc(d.devolucion) + '</div>' : '') +
       '<div class="fg"><label class="field"><span>Tipo de entrega</span><select data-f="tipo"><option value="COLABORADOR"' + (d.tipo === 'COLABORADOR' ? ' selected' : '') + '>Entre colaboradores</option><option value="CLIENTE"' + (d.tipo === 'CLIENTE' ? ' selected' : '') + '>De un cliente</option></select></label>' +
       '<label class="field"><span>Sucursal</span><select data-f="branch">' + SUC.map(([k, t]) => '<option value="' + k + '"' + (d.branch === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
-      '<label class="field rx-party"><span>Quién entrega' + (d.tipo === 'CLIENTE' ? ' (cliente)' : '') + '</span><input class="input" data-p="entrega" maxlength="120" autocomplete="off" placeholder="Buscá en el padrón o escribí el nombre" value="' + esc(d.entrega.nombre) + '"><div class="rx-sugg" data-sugg="entrega"></div></label>' +
-      '<label class="field rx-party"><span>Quién recibe</span><input class="input" data-p="recibe" maxlength="120" autocomplete="off" placeholder="Buscá en el padrón o escribí el nombre" value="' + esc(d.recibe.nombre) + '"><div class="rx-sugg" data-sugg="recibe"></div></label>' +
+      '<label class="field rx-party"><span>Quién entrega' + (d.tipo === 'CLIENTE' ? ' (cliente)' : '') + '</span><input class="input" data-p="entrega" maxlength="120" autocomplete="off" placeholder="' + (d.tipo === 'CLIENTE' ? 'Razón social, nombre, CUIT o DNI' : 'Buscá al colaborador') + '" value="' + esc(d.entrega.nombre) + '"><div class="rx-sugg" data-sugg="entrega"></div><small data-client-info>' + esc([d.entrega.fantasia, d.entrega.doc && (d.entrega.doc_type || 'Documento') + ' ' + d.entrega.doc, d.entrega.detalle].filter(Boolean).join(' · ')) + '</small></label>' +
+      '<label class="field rx-party"><span>Quién recibe</span><input class="input" data-p="recibe" readonly aria-readonly="true" value="' + esc(d.recibe.nombre) + '"><div class="rx-sugg" data-sugg="recibe"></div></label>' +
       '<label class="field spanall"><span>Concepto</span><input class="input" data-f="concepto" maxlength="300" placeholder="Ej.: Rendición de caja" value="' + esc(d.concepto) + '"></label></div>' +
       '<div class="sectionhead" style="margin-top:12px"><h2>Detalle del pago</h2><label class="field" style="margin:0"><span class="az-sr">Moneda</span><select data-f="moneda" aria-label="Moneda"><option value="ARS"' + (d.moneda === 'ARS' ? ' selected' : '') + '>ARS</option><option value="USD"' + (d.moneda === 'USD' ? ' selected' : '') + '>USD</option></select></label></div>' +
       '<div data-rx-lines>' + d.lineas.map(lineHtml).join('') + '</div>' +
@@ -303,8 +320,8 @@ export async function vRecibos(m, ctx) {
       '<details class="rx-det"' + (d.adjuntos.length ? ' open' : '') + '><summary>Comprobantes adjuntos · ' + d.adjuntos.length + ' de 5</summary><div class="rx-adjs">' + d.adjuntos.map((a, i) => '<div class="rx-adj">📎 ' + esc(a.nombre || 'comprobante') + ' · ' + Math.max(1, Math.round(a.size / 1024)) + ' KB <button class="btn ghost" type="button" data-rx-deladj="' + i + '">Quitar</button></div>').join('') +
       (d.adjuntos.length < 5 ? '<label class="btn outline"><input type="file" accept="image/*,application/pdf" data-rx-file hidden>+ Adjuntar foto o PDF</label>' : '') + '</div></details>' +
       '<label class="field"><span>Observaciones (opcional)</span><textarea rows="2" maxlength="500" data-f="observaciones">' + esc(d.observaciones) + '</textarea></label>' +
-      '<div class="rx-mail"><label class="field"><span>Correo del destinatario · Opcional</span><input class="input" type="email" data-f="email" maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(d.email) + '"></label>' +
-      '<small>' + (d.email_sug ? 'Sugerido por el padrón: ' + esc(d.email_sug) + '. Podés corregirlo: el padrón no cambia. ' : '') + 'Si lo completás, al aprobarse el recibo se le envía el PDF definitivo una sola vez.</small></div>' +
+      '<div class="rx-mail"><label class="field"><span>' + (d.tipo === 'CLIENTE' ? 'Correo del cliente · Obligatorio' : 'Correo del destinatario · Opcional') + '</span><input class="input" type="email" data-f="email" ' + (d.tipo === 'CLIENTE' ? 'required ' : '') + 'maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(d.email) + '"></label>' +
+      '<small data-mail-info>' + (d.email_sug ? 'Sugerido por el padrón: ' + esc(d.email_sug) + '. Podés corregirlo: el padrón no cambia. ' : '') + 'El PDF se envía a este correo al aprobarse el recibo.</small></div>' +
       '<div class="rx-signs">' + sigBtn('ENTREGA') + sigBtn('RECIBE') + '</div><p class="micro" data-rx-signnote>' + (rcfg.require_signatures ? 'Las dos firmas son obligatorias.' : 'Firmas opcionales: sin las dos firmas el recibo queda marcado «SIN FIRMAS» y no es constancia válida.') + ' Si cambiás datos firmados, las firmas se quitan y hay que volver a firmar.</p>' +
       '<div class="note warn" data-rx-err hidden role="alert"></div><button class="btn primary wfull" type="button" data-rx-send>Enviar a Tesorería →</button>';
     const preview = () => { const dd = aServidor(d); dd.lineas = dd.lineas.map(l => ({ ...l, importe_cents: Number.isFinite(l.importe_cents) ? l.importe_cents : 0 }));
@@ -320,7 +337,11 @@ export async function vRecibos(m, ctx) {
       const t = total(); L.querySelector('[data-rx-total]').textContent = pesos(t, d.moneda); L.querySelector('[data-rx-letras]').textContent = enLetras(t, d.moneda); guardar(); preview(); };
     L.querySelectorAll('[data-acl]').forEach(el => el.oninput = () => { d.acl = d.acl || {}; d.acl[el.dataset.acl] = el.value; if (d.firmas[el.dataset.acl]) { delete d.firmas[el.dataset.acl]; d.sig_fp = Object.keys(d.firmas).length ? firmado(d) : null; toast('Cambiaste la aclaración: hay que volver a firmar.'); form(d, L, Rt); } guardar(); });
     L.querySelector('[data-rx-back]').onclick = () => { S.draft = null; carga(L, Rt); };
-    L.querySelectorAll('[data-f]').forEach(el => el.oninput = el.onchange = () => { const k = el.dataset.f; d[k] = el.value; if (k === 'tipo') { form(d, L, Rt); guardar(); return; } tocado(); });
+    L.querySelectorAll('[data-f]').forEach(el => el.oninput = el.onchange = () => { const k = el.dataset.f;
+      if (k === 'tipo' && d.tipo !== el.value) {
+        d.tipo = el.value; elegirEntrega(d, {nombre:''}); form(d, L, Rt); tocado(); return;
+      }
+      d[k] = el.value; tocado(); });
     L.querySelectorAll('[data-fa]').forEach(el => el.oninput = () => { d.factura[el.dataset.fa] = el.value; tocado(); });
     L.querySelectorAll('[data-rx-line]').forEach(row => { const i = +row.dataset.rxLine; row.querySelectorAll('[data-k]').forEach(el => el.oninput = el.onchange = () => { d.lineas[i][el.dataset.k] = el.value; if (el.dataset.k === 'medio') { form(d, L, Rt); tocado(); return; } tocado(); }); });
     L.querySelectorAll('[data-rx-delline]').forEach(b => b.onclick = () => { d.lineas.splice(+b.dataset.rxDelline, 1); form(d, L, Rt); tocado(); });
@@ -331,12 +352,20 @@ export async function vRecibos(m, ctx) {
         const dataUrl = x.dataUrl || await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(x.blob); });
         d.adjuntos.push({ sha256: x.sha256, mime: x.mime, size: x.size, nombre: f.name, dataUrl, path: null }); form(d, L, Rt); tocado(); } catch (e) { toast(errMsg(e), true); } };
     // padrones (clientes o colaboradores): al menos 2 letras; una búsqueda por pausa al escribir
-    L.querySelectorAll('[data-p]').forEach(inp => { let tm = null; const k = inp.dataset.p, box = L.querySelector('[data-sugg="' + k + '"]');
-      inp.oninput = () => { d[k] = { nombre: inp.value }; tocado(); clearTimeout(tm); const q = inp.value.trim(); if (q.length < 2) { box.innerHTML = ''; return; }
-        tm = setTimeout(async () => { try { const kind = d.tipo === 'CLIENTE' && k === 'entrega' ? 'CLIENTE' : 'COLABORADOR'; const L2 = await api.recSearch(q, kind); if (inp.value.trim() !== q) return;
-          box.innerHTML = L2.map((x, i) => '<button type="button" data-i="' + i + '">' + esc(x.nombre) + '<small>' + esc([x.padron === 'CLIENTE' ? 'Cliente' : 'Colaborador', x.doc, x.detalle, x.email].filter(Boolean).join(' · ')) + '</small></button>').join('');
-          box.querySelectorAll('button').forEach(b => b.onclick = () => { const x = L2[+b.dataset.i]; d[k] = { nombre: x.nombre, padron: x.padron, ref: x.ref, doc: x.doc };
-            if (x.email && (k === 'entrega' || !d.email)) { d.email_sug = x.email; if (!d.email) d.email = x.email; } box.innerHTML = ''; form(d, L, Rt); tocado(); }); } catch (e) { box.innerHTML = '<small class="micro">' + esc(errMsg(e)) + '</small>'; } }, 350); }; });
+    L.querySelectorAll('[data-p="entrega"]').forEach(inp => { let tm = null; const k = inp.dataset.p, box = L.querySelector('[data-sugg="' + k + '"]');
+      inp.oninput = () => {
+        box.innerHTML = '';
+        if (d.entrega.padron || d.email_sug) {
+          elegirEntrega(d, {nombre:''});
+          L.querySelector('[data-f="email"]').value = '';
+          L.querySelector('[data-client-info]').textContent = '';
+          L.querySelector('[data-mail-info]').textContent = 'Elegí a quien entrega o ingresá su correo.';
+          L.querySelector('[data-acl="ENTREGA"]').value = '';
+        }
+        d[k] = { nombre: inp.value }; tocado(); clearTimeout(tm); const q = inp.value.trim(); if (q.length < 2) { box.innerHTML = ''; return; }
+        tm = setTimeout(async () => { try { const kind = d.tipo === 'CLIENTE' && k === 'entrega' ? 'CLIENTE' : 'COLABORADOR'; const L2 = await api.recSearch(q, kind); if (!inp.isConnected || inp.value.trim() !== q) return;
+          box.innerHTML = L2.map((x, i) => '<button type="button" data-i="' + i + '">' + esc(x.nombre) + '<small>' + esc([x.padron === 'CLIENTE' ? 'Cliente' : 'Colaborador', x.fantasia, x.doc, x.detalle, x.email].filter(Boolean).join(' · ')) + '</small></button>').join('');
+          box.querySelectorAll('button').forEach(b => b.onclick = () => { const x = L2[+b.dataset.i]; elegirEntrega(d, x); box.innerHTML = ''; form(d, L, Rt); tocado(); }); } catch (e) { box.innerHTML = '<small class="micro">' + esc(errMsg(e)) + '</small>'; } }, 350); }; });
     L.querySelectorAll('[data-rx-sign]').forEach(b => b.onclick = async () => { const rol = b.dataset.rxSign, quien = rol === 'ENTREGA' ? d.entrega.nombre : d.recibe.nombre;
       const acl = (L.querySelector('[data-acl="' + rol + '"]').value || quien || '').trim(); if (!acl) return toast('Escribí la aclaración de quien firma.', true);
       const png = await pedirFirma(b, 'FIRMA DE QUIEN ' + (rol === 'ENTREGA' ? 'ENTREGA' : 'RECIBE')); if (!png) return;
@@ -409,7 +438,7 @@ export async function vRecibos(m, ctx) {
       (ok && !r.pdf_path ? '<div class="note warn" data-rx-nopdf>Falta registrar el PDF definitivo (y el correo, si hay). <button class="btn outline" type="button" data-rx-genpdf>Generar PDF definitivo</button></div>' : '') +
       ((r.mail || []).length ? '<div class="rx-mailst" data-rx-mailst><b>Correo al destinatario</b>' + r.mail.map(j => '<div>' + esc(j.to) + ' · <b>' + esc({ ESPERA_PDF: 'espera el PDF definitivo', QUEUED: 'en cola', SENT: 'enviado', ERROR: 'con error', SKIPPED: 'no se envía' }[j.status] || j.status) + '</b>' + (j.sent_at ? ' · ' + esc(arFechaHora(j.sent_at)) : '') + (j.error ? ' · ' + esc(j.error) : '') +
         (j.status === 'ERROR' && r.can.retry_mail ? ' <button class="btn outline" type="button" data-rx-retry="' + esc(j.id) + '">Reintentar envío</button>' : '') + '</div>').join('') + '</div>' : ok ? '<p class="micro">Sin correo del destinatario: no se envía nada.</p>' : '') +
-      (r.can.resolve ? '<div class="rx-res" data-rx-res><div class="rx-mail"><label class="field"><span>Correo del destinatario · Opcional</span><input class="input" type="email" data-rx-email maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(r.email || '') + '"></label><small>Si lo completás, al aprobar se le envía el PDF definitivo una sola vez.</small></div>' +
+      (r.can.resolve ? '<div class="rx-res" data-rx-res><div class="rx-mail"><label class="field"><span>' + (r.data.tipo === 'CLIENTE' ? 'Correo del cliente · Obligatorio al aprobar' : 'Correo del destinatario · Opcional') + '</span><input class="input" type="email" data-rx-email maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(r.email || '') + '"></label><small>Al aprobar, el PDF se envía a este correo.</small></div>' +
         '<p>Verificá el dinero recibido. Si hay un error, devolvé el recibo para que lo corrijan con el mismo número.</p><label class="field"><span>Motivo (obligatorio para devolver o rechazar)</span><textarea rows="2" maxlength="500" data-rx-why placeholder="Ej.: Revisar el importe de la transferencia"></textarea></label>' +
         '<div class="note warn" data-rx-rerr hidden role="alert"></div><div class="rx-acts"><button class="btn success" type="button" data-rx-act="APROBAR">Aprobar recibo</button><button class="btn outline" type="button" data-rx-act="DEVOLVER">Devolver para corregir</button></div>' +
         '<button class="btn danger wfull" type="button" data-rx-act="RECHAZAR">Rechazar definitivamente</button></div>' : '') +
@@ -432,6 +461,7 @@ export async function vRecibos(m, ctx) {
       const act = b.dataset.rxAct, why = Rt.querySelector('[data-rx-why]').value.trim(), email = Rt.querySelector('[data-rx-email]').value.trim(), er = Rt.querySelector('[data-rx-rerr]');
       const fail = t => { er.hidden = false; er.textContent = t; Rt.querySelectorAll('[data-rx-act]').forEach(x => x.disabled = false); };
       if (act !== 'APROBAR' && !why) return fail('Escribí el motivo: es obligatorio para ' + (act === 'DEVOLVER' ? 'devolver' : 'rechazar') + '.');
+      if (act === 'APROBAR' && r.data.tipo === 'CLIENTE' && !mailValido(email)) return fail('Para aprobar, ingresá un correo válido del cliente.');
       if (email && !/^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(email)) return fail('El correo del destinatario no es válido.');
       const q = act === 'APROBAR' ? '¿Confirmás que recibiste ' + pesos(r.total_cents, r.currency) + ' del recibo X ' + r.numero + '? Queda aprobado y cerrado.' + (email ? ' Se enviará el PDF a ' + email + '.' : '')
         : act === 'DEVOLVER' ? '¿Devolver el recibo X ' + r.numero + ' para corregir? El autor lo corrige y lo reenvía con el mismo número.' : '¿RECHAZAR DEFINITIVAMENTE el recibo X ' + r.numero + '? Queda cerrado y no se puede editar.';

@@ -106,8 +106,8 @@ export const DemoRec = {
     this._save(); return this.recConfig(); },
   async recSearch(q, kind) { const me = await this._recMe(); this._recOn(); if (!(hasPerm(me, 'rec.create') || this._recIsT(me) || this._comAdmin(me))) throw E('FORBIDDEN');
     const t = String(q || '').trim().toLowerCase(), d = String(q || '').replace(/\D/g, ''); if (t.length < 2 && d.length < 3) return [];
-    if (kind === 'CLIENTE') { this._com(); return (this.db.com.clients || []).filter(c => c.status === 'ACTIVO' && ((d.length >= 3 && String(c.cuit || c.doc_number || '').startsWith(d)) || String(c.razon_social || '').toLowerCase().includes(t)))
-      .slice(0, 12).map(c => ({ padron: 'CLIENTE', ref: c.erp_id || c.id, nombre: c.razon_social, doc: c.cuit || c.doc_number || null, email: c.email || null, detalle: c.localidad || null })); }
+    if (kind === 'CLIENTE') { this._com(); return (this.db.com.clients || []).filter(c => c.status === 'ACTIVO' && ((d.length >= 3 && String(c.cuit || c.doc_number || '').startsWith(d)) || [c.razon_social,c.nombre,c.erp_id].some(x => String(x || '').toLowerCase().includes(t))))
+      .slice(0, 12).map(c => ({ padron: 'CLIENTE', ref: c.erp_id || c.id, nombre: c.razon_social, fantasia:c.nombre, doc: c.cuit || c.doc_number || null, email: c.email || null, detalle: c.localidad || null })); }
     return (this.db.collaborators || this.db.comm_collaborators || []).concat(this._recColabs()).filter(c => c.active !== false && String(c.full_name).toLowerCase().includes(t)).slice(0, 12)
       .map(c => ({ padron: 'COLABORADOR', ref: c.id, nombre: c.full_name, doc: null, email: c.email || null, detalle: [c.branch, c.sector].filter(Boolean).join(' · ') })); },
   _recColabs() {   // padrón de colaboradores de la demo (Comunicaciones), ficticio
@@ -127,7 +127,8 @@ export const DemoRec = {
     const prev = R.ops.find(o => o.op_id === opId); if (prev) { if (prev.actor !== me.id || prev.receipt_id !== id) throw E('OP_REUSED'); return { ...prev.result, repeated: true }; }
     const pr = this._recProblem(); if (pr) throw E('REC_TESORERIA_SIN_CONFIGURAR', pr);
     const e = String(email || '').trim().toLowerCase() || null; if (e && !okEmail(e)) throw E('BAD_EMAIL', 'el correo del destinatario no es válido');
-    const v = validar(data);
+    if (data.tipo === 'CLIENTE' && (!e || e.endsWith('.invalid'))) throw E('EMAIL_REQUIRED','Ingresá el correo del cliente');
+    const v = validar({...data, recibe:{ nombre:me.full_name, ref:me.id, padron:'USUARIO' }});
     for (const a of v.d.adjuntos) if (a.path !== 'R/' + id + '/' + a.sha256 + '.' + EXT[a.mime] || !R.files[a.path]) throw E('BAD_ATTACHMENT', 'comprobante inválido o no subido');
     let r = R.receipts.find(x => x.id === id), ver;
     if (!r) { if (version != null) throw E('NOT_FOUND'); ver = 1; }
@@ -169,6 +170,8 @@ export const DemoRec = {
     const r = R.receipts.find(x => x.id === id); if (!r) throw E('NOT_FOUND');
     if (r.status !== 'PENDIENTE') throw E('CONFLICT', 'el recibo ' + fmtRec(r.number) + ' ya está ' + r.status + ' (por ' + (r.resolved_by ? this._comName(r.resolved_by) : '—') + ')');
     if (r.version !== version) throw E('CONFLICT', 'llegó una versión nueva del recibo; revisala antes de resolver');
+    const to = e === undefined ? r.email : e;
+    if (act === 'APROBAR' && r.data.tipo === 'CLIENTE' && (!to || !okEmail(to) || to.endsWith('.invalid'))) throw E('EMAIL_REQUIRED','Ingresá el correo del cliente');
     if (act === 'APROBAR' && e !== undefined) r.email = e;
     Object.assign(r, { status: act === 'APROBAR' ? 'APROBADO' : act === 'DEVOLVER' ? 'DEVUELTO' : 'RECHAZADO', resolved_by: me.id, resolved_as: como, resolved_at: ahora(), resolution_reason: why, updated_at: ahora() });
     this._recEv(r, r.version, r.status, me.id, { motivo: why, email: r.email, total_cents: r.total_cents, moneda: r.currency, como });
