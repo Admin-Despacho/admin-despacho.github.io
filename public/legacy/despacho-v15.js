@@ -2991,10 +2991,10 @@ const UI = {
     this.renderCards();
     ShipConfirm.renderBar();
   },
-  replaceRow(row) {
+  replaceRow(row, openDetail = false) {
     const tr = $('tr.main-row[data-id="' + row.id + '"]'); if (!tr) return this.renderTable();
     const det = tr.nextElementSibling && tr.nextElementSibling.classList.contains('detail') ? tr.nextElementSibling : null;
-    const tmp = document.createElement('tbody'); tmp.innerHTML = this.rowHTML(row, !!det);
+    const tmp = document.createElement('tbody'); tmp.innerHTML = this.rowHTML(row, openDetail || !!det);
     if (det) det.remove();
     const nodes = Array.from(tmp.children);
     tr.replaceWith(...nodes);
@@ -3397,24 +3397,21 @@ const UI = {
     if (act === 'dsave') {   // 10/12/2026: «Guardar importe» en el detalle de la fila (mismo efecto que en Revisar)
       const d = $('tr.detail[data-for="' + row.id + '"]'), inp = d && d.querySelector('[data-damt]'), er = d && d.querySelector('[data-derr]');
       if (!setManualAmount(row, inp ? inp.value : '')) { if (er) { er.textContent = 'Ingresá un importe válido (número mayor o igual a 0).'; er.hidden = false; } return; }
-      row.reviewBlocked = null; CalculationEngine.computeAll(RouteStore.rows); RouteStore.save(); this.replaceRow(row);
-      const tr2 = $('tr.main-row[data-id="' + row.id + '"]'); if (tr2) tr2.insertAdjacentHTML('afterend', this.detailHTML(row));
+      row.reviewBlocked = null; CalculationEngine.computeAll(RouteStore.rows); RouteStore.save(); this.replaceRow(row, true);
       if (typeof UI !== 'undefined' && UI.renderCards) UI.renderCards(); toast('Importe guardado: ' + ars(row.monto)); return;
     }
     if (act === 'review') {
       const st = baseStatus(row);
       // cobranza (saldo / factura / cuenta corriente / importe vacío): no se rechaza, se lleva al importe en el MISMO detalle
       if (st.blocking && st.issues.filter(i => (i.level === 'error' || i.level === 'warn') && !SALDO_AUSENTE.has(i.code)).length === 0) {
-        row.reviewBlocked = null; this.replaceRow(row);
-        const tr2 = $('tr.main-row[data-id="' + row.id + '"]'); if (tr2) tr2.insertAdjacentHTML('afterend', this.detailHTML(row));
+        row.reviewBlocked = null; this.replaceRow(row, true);
         const inp = $('tr.detail[data-for="' + row.id + '"] [data-damt]'); if (inp) { inp.focus(); inp.scrollIntoView({ block: 'center' }); }
         return;
       }
       if (st.blocking) {
         const todo = st.issues.filter(i => i.level === 'error' || i.level === 'warn').map(i => i.code === 'REVISAR' ? i.text : i.code).concat(row.monto == null && !st.issues.some(i => i.level === 'error') ? ['Completar el monto'] : []);
         const msg = 'No se puede marcar como revisado. Primero resolvé: ' + (todo.length ? todo.join(' · ') : st.label) + '.';
-        toast(msg, 6000); this.replaceRow(row);   // 10/12/2026: el aviso ya no queda guardado en la fila
-        const tr2 = $('tr.main-row[data-id="' + row.id + '"]'); if (tr2) tr2.insertAdjacentHTML('afterend', this.detailHTML(row));
+        toast(msg, 6000); this.replaceRow(row, true);   // 10/12/2026: el aviso ya no queda guardado en la fila
         return;
       }
       row.reviewed = true; row.reviewedSig = reviewSig(row, st.issues); row.reviewLost = null; row.reviewBlocked = null; row.reviewLegacy = false;
