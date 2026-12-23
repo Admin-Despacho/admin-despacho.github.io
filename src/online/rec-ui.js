@@ -133,8 +133,8 @@ export function validarBorrador(d, rcfg) {
     if (!(centavos(f.importe)>0)) e.push('Factura o NDP ' + (i+1) + ': completá un importe mayor a cero.');
   });
   if (totalDe(imputaciones)>totalDe(d.lineas)) e.push('La suma imputada supera el total recibido.');
-  if (d.tipo === 'CLIENTE' && !mailValido(String(d.email || '').trim())) e.push('Ingresá un correo válido del cliente. Es obligatorio.');
-  else if (d.email && !/^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(String(d.email).trim())) e.push('El correo del destinatario no es válido.');
+  if (!String(d.email || '').trim()) e.push('El correo del destinatario es obligatorio.');
+  else if (!mailValido(String(d.email).trim())) e.push('El correo del destinatario no es válido.');
   if (rcfg && rcfg.require_signatures && !(d.firmas.ENTREGA && d.firmas.RECIBE)) e.push('Faltan las firmas de quien entrega y de quien recibe.');
   return e;
 }
@@ -374,7 +374,7 @@ export async function vRecibos(m, ctx) {
       '<details class="rx-det"' + (d.adjuntos.length ? ' open' : '') + '><summary>Comprobantes adjuntos · ' + d.adjuntos.length + ' de 5</summary><div class="rx-adjs">' + d.adjuntos.map((a, i) => '<div class="rx-adj">📎 ' + esc(a.nombre || 'comprobante') + ' · ' + Math.max(1, Math.round(a.size / 1024)) + ' KB <button class="btn ghost" type="button" data-rx-deladj="' + i + '">Quitar</button></div>').join('') +
       (d.adjuntos.length < 5 ? '<label class="btn outline"><input type="file" accept="image/*,application/pdf" data-rx-file hidden>+ Adjuntar foto o PDF</label>' : '') + '</div></details>' +
       '<label class="field"><span>Observaciones (opcional)</span><textarea rows="2" maxlength="500" data-f="observaciones">' + esc(d.observaciones) + '</textarea></label>' +
-      '<div class="rx-mail"><label class="field"><span>' + (d.tipo === 'CLIENTE' ? 'Correo del cliente · Obligatorio' : 'Correo del destinatario · Opcional') + '</span><input class="input" type="email" data-f="email" ' + (d.tipo === 'CLIENTE' ? 'required ' : '') + 'maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(d.email) + '"></label>' +
+      '<div class="rx-mail"><label class="field"><span>' + (d.tipo === 'CLIENTE' ? 'Correo del cliente · Obligatorio' : 'Correo del destinatario · Obligatorio') + '</span><input class="input" type="email" data-f="email" required maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(d.email) + '"></label>' +
       '<small data-mail-info>' + (d.email_sug ? 'Sugerido por el padrón: ' + esc(d.email_sug) + '. Podés corregirlo: el padrón no cambia. ' : '') + 'El PDF se envía a este correo al aprobarse el recibo.</small></div>' +
       '<div class="rx-signs">' + sigBtn('ENTREGA') + sigBtn('RECIBE') + '</div><p class="micro" data-rx-signnote>' + (rcfg.require_signatures ? 'Las dos firmas son obligatorias.' : 'Firmas opcionales: sin las dos firmas el recibo queda marcado «SIN FIRMAS» y no es constancia válida.') + ' Si cambiás datos firmados, las firmas se quitan y hay que volver a firmar.</p>' +
       '<div class="note warn" data-rx-err hidden role="alert"></div><button class="btn primary wfull" type="button" data-rx-send>Enviar a Tesorería →</button>';
@@ -507,7 +507,7 @@ export async function vRecibos(m, ctx) {
       (ok && !r.pdf_path ? '<div class="note warn" data-rx-nopdf>Falta registrar el PDF definitivo (y el correo, si hay). <button class="btn outline" type="button" data-rx-genpdf>Generar PDF definitivo</button></div>' : '') +
       ((r.mail || []).length ? '<div class="rx-mailst" data-rx-mailst><b>Correo al destinatario</b>' + r.mail.map(j => '<div>' + esc(j.to) + ' · <b>' + esc({ ESPERA_PDF: 'espera el PDF definitivo', QUEUED: 'en cola', SENT: 'enviado', ERROR: 'con error', SKIPPED: 'no se envía' }[j.status] || j.status) + '</b>' + (j.sent_at ? ' · ' + esc(arFechaHora(j.sent_at)) : '') + (j.error ? ' · ' + esc(j.error) : '') +
         (j.status === 'ERROR' && r.can.retry_mail ? ' <button class="btn outline" type="button" data-rx-retry="' + esc(j.id) + '">Reintentar envío</button>' : '') + '</div>').join('') + '</div>' : ok ? '<p class="micro">Sin correo del destinatario: no se envía nada.</p>' : '') +
-      (r.can.resolve ? '<div class="rx-res" data-rx-res><div class="rx-mail"><label class="field"><span>' + (r.data.tipo === 'CLIENTE' ? 'Correo del cliente · Obligatorio al aprobar' : 'Correo del destinatario · Opcional') + '</span><input class="input" type="email" data-rx-email maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(r.email || '') + '"></label><small>Al aprobar, el PDF se envía a este correo.</small></div>' +
+      (r.can.resolve ? '<div class="rx-res" data-rx-res><div class="rx-mail"><label class="field"><span>' + (r.data.tipo === 'CLIENTE' ? 'Correo del cliente · Obligatorio al aprobar' : 'Correo del destinatario · Obligatorio') + '</span><input class="input" type="email" data-rx-email required maxlength="200" placeholder="nombre@ejemplo.com" value="' + esc(r.email || '') + '"></label><small>Al aprobar, el PDF se envía a este correo.</small></div>' +
         '<p>Verificá el dinero recibido. Si hay un error, devolvé el recibo para que lo corrijan con el mismo número.</p><label class="field"><span>Motivo (obligatorio para devolver o rechazar)</span><textarea rows="2" maxlength="500" data-rx-why placeholder="Ej.: Revisar el importe de la transferencia"></textarea></label>' +
         '<div class="note warn" data-rx-rerr hidden role="alert"></div><div class="rx-acts"><button class="btn success" type="button" data-rx-act="APROBAR">Aprobar recibo</button><button class="btn outline" type="button" data-rx-act="DEVOLVER">Devolver para corregir</button></div>' +
         '<button class="btn danger wfull" type="button" data-rx-act="RECHAZAR">Rechazar definitivamente</button></div>' : '') +
@@ -530,7 +530,7 @@ export async function vRecibos(m, ctx) {
       const act = b.dataset.rxAct, why = Rt.querySelector('[data-rx-why]').value.trim(), email = Rt.querySelector('[data-rx-email]').value.trim(), er = Rt.querySelector('[data-rx-rerr]');
       const fail = t => { er.hidden = false; er.textContent = t; Rt.querySelectorAll('[data-rx-act]').forEach(x => x.disabled = false); };
       if (act !== 'APROBAR' && !why) return fail('Escribí el motivo: es obligatorio para ' + (act === 'DEVOLVER' ? 'devolver' : 'rechazar') + '.');
-      if (act === 'APROBAR' && r.data.tipo === 'CLIENTE' && !mailValido(email)) return fail('Para aprobar, ingresá un correo válido del cliente.');
+      if (act === 'APROBAR' && !mailValido(email)) return fail('Para aprobar, ingresá un correo válido del destinatario.');
       if (email && !/^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(email)) return fail('El correo del destinatario no es válido.');
       const q = act === 'APROBAR' ? '¿Confirmás que recibiste ' + pesos(r.total_cents, r.currency) + ' del recibo X ' + r.numero + '? Queda aprobado y cerrado.' + (email ? ' Se enviará el PDF a ' + email + '.' : '')
         : act === 'DEVOLVER' ? '¿Devolver el recibo X ' + r.numero + ' para corregir? El autor lo corrige y lo reenvía con el mismo número.' : '¿RECHAZAR DEFINITIVAMENTE el recibo X ' + r.numero + '? Queda cerrado y no se puede editar.';

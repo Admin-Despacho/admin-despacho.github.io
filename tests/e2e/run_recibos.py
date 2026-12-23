@@ -260,6 +260,8 @@ async def main():
                 if await pg.locator('[data-rx-back]').count(): await toque(pg, '[data-rx-back]'); await pg.wait_for_timeout(500)
                 await toque(pg, f'[data-rx-open="{usd_id}"]'); await pg.wait_for_selector('[data-rx-send]')
                 vis = await pg.evaluate(TXT, '[data-rx-paper]'); await toque(pg, '[data-rx-send]'); await pg.wait_for_timeout(800); sin_firmas = await pg.evaluate(TXT, '[data-rx-err]'); n_antes = len((await pg.evaluate(DB))['recs'])
+                assert 'correo del destinatario es obligatorio' in sin_firmas
+                await escribir(pg, '[data-f="email"]', 'qa@example.org')
                 await firmar(pg, 'ENTREGA', 2); await firmar(pg, 'RECIBE', 2); await toque(pg, '[data-rx-send]'); await pg.wait_for_timeout(2200); db = await pg.evaluate(DB)
                 r2 = [r for r in db['recs'] if r['cur'] == 'USD']; vis2 = await pg.evaluate(TXT, '[data-rx-right]')
                 await relog(pg, WIL); await vista(pg); await toque(pg, f'[data-rx-sel="{r2[0]["id"]}"]'); await pg.wait_for_selector('[data-rx-res]')
@@ -271,7 +273,7 @@ async def main():
                 await relog(pg, COM); await vista(pg); await toque(pg, '[data-rx-sub="historial"]'); await pg.wait_for_timeout(800); await toque(pg, f'[data-rx-sel="{r2b["id"]}"]'); await pg.wait_for_timeout(1200)
                 fix = await pg.locator('[data-rx-fix]').count(); det = await pg.evaluate(TXT, '[data-rx-right]')
                 await pg.screenshot(path=os.path.join(OUT, '10_rechazado_autor_movil.png'))
-                res('RX-19 recibo USD sin correo: sin las dos firmas NO se envía (obligatorias); firmado sale Nº 0000002; rechazar exige motivo y confirmación (cancelar no cambia nada); el autor lo ve rechazado, sin poder editarlo; sin correo no se encola nada',
+                res('RX-19 recibo USD con correo obligatorio: sin las dos firmas NO se envía (obligatorias); firmado sale Nº 0000002; rechazar exige motivo y confirmación (cancelar no cambia nada); el autor lo ve rechazado, sin poder editarlo; sin PDF por rechazo',
                     'BORRADOR' in vis and 'Faltan las firmas' in sin_firmas and n_antes == 1 and r2 and r2[0]['n'] == 2 and r2[0]['signed'] and 'motivo' in e1 and all(r['st'] == 'PENDIENTE' for r in st_cancel if r['cur'] == 'USD') and 'DEFINITIVAMENTE' in cf and r2b['st'] == 'RECHAZADO' and fix == 0 and 'No ingresó el dinero' in det and 'US$ 1.250,00' in det and len(db['jobs']) == 1,
                     {'sin_firmas': sin_firmas, 'r2': r2, 'e1': e1, 'cf': cf, 'r2b': r2b, 'fix': fix, 'jobs': db['jobs']})
                 # ===== RX-20 · permisos: Administración audita TODO y tiene la bandeja de Tesorería (reemplazo); transportista y depósito sin acceso =====
@@ -294,14 +296,14 @@ async def main():
                 res('RX-21 correo con error: se ve el error y «Reintentar envío» lo vuelve a poner en cola (mismo trabajo, sin duplicar)',
                     'con error' in ms and 'no disponible' in ms and db['jobs'] == [{'st': 'QUEUED', 'to': 'martin.gomez.corregido@ejemplo.com'}] and 'en cola' in ms2, {'ms': ms, 'ms2': ms2, 'jobs': db['jobs']})
                 # ===== RX-22 · un recibo aprobado sin PDF registrado (falla de red al aprobar) se completa con «Generar PDF definitivo» =====
-                await relog(pg, COM); nid = await pg.evaluate('async()=>{const A=%s; const r=await A.recSubmit("22222222-2222-4222-8222-222222222222", null, {tipo:"COLABORADOR",moneda:"ARS",concepto:"Fondo fijo QA",entrega:{nombre:"Sofía Herrera"},recibe:{nombre:"Comercial Montecaseros"},lineas:[{medio:"CHEQUE",detalle:"Banco Macro",referencia:"CH 123",importe_cents:5000000}],factura:{numero:"A-0001-00001234",fecha:"2026-12-20",importe_cents:5000000},adjuntos:[]}, [{rol:"ENTREGA",aclaracion:"Sofía Herrera",png_b64:"%s"},{rol:"RECIBE",aclaracion:"Comercial Montecaseros",png_b64:"%s"}], "sofia@qa.invalid", "DIAMANTE", "op-qa-22"); return r.id}' % (API, png_b64(1), png_b64(2)))
-                await relog(pg, WIL); await pg.evaluate('async(id)=>{const A=%s; const d=await A.recDetail(id); await A.recResolve(id,d.version,"APROBAR",null,"sofia@qa.invalid","op-qa-22b")}' % API, nid)
+                await relog(pg, COM); nid = await pg.evaluate('async()=>{const A=%s; const r=await A.recSubmit("22222222-2222-4222-8222-222222222222", null, {tipo:"COLABORADOR",moneda:"ARS",concepto:"Fondo fijo QA",entrega:{nombre:"Sofía Herrera"},recibe:{nombre:"Comercial Montecaseros"},lineas:[{medio:"CHEQUE",detalle:"Banco Macro",referencia:"CH 123",importe_cents:5000000}],factura:{numero:"A-0001-00001234",fecha:"2026-12-20",importe_cents:5000000},adjuntos:[]}, [{rol:"ENTREGA",aclaracion:"Sofía Herrera",png_b64:"%s"},{rol:"RECIBE",aclaracion:"Comercial Montecaseros",png_b64:"%s"}], "sofia@example.org", "DIAMANTE", "op-qa-22"); return r.id}' % (API, png_b64(1), png_b64(2)))
+                await relog(pg, WIL); await pg.evaluate('async(id)=>{const A=%s; const d=await A.recDetail(id); await A.recResolve(id,d.version,"APROBAR",null,"sofia@example.org","op-qa-22b")}' % API, nid)
                 await vista(pg); await toque(pg, '[data-rx-sub="tesoreria"]'); await pg.select_option('[data-rx-st]', 'APROBADO'); await pg.wait_for_timeout(900)
                 await toque(pg, f'[data-rx-sel="{nid}"]'); await pg.wait_for_selector('[data-rx-genpdf]'); ms = await pg.evaluate(TXT, '[data-rx-mailst]')
                 await toque(pg, '[data-rx-genpdf]'); await pg.wait_for_timeout(2500); db = await pg.evaluate(DB); r3 = [r for r in db['recs'] if r['id'] == nid][0]
                 ms2 = await pg.evaluate(TXT, '[data-rx-mailst]'); fac = await pg.evaluate(TXT, '[data-rx-paper]')
-                res('RX-22 aprobado sin PDF registrado: «Generar PDF definitivo» lo guarda; el correo esperaba el PDF y, por ser una dirección .invalid, NO se envía (queda registrado); muestra la factura y la sucursal Diamante',
-                    'espera el PDF' in ms and r3['pdf'] and any(j['to'] == 'sofia@qa.invalid' and j['st'] == 'SKIPPED' for j in db['jobs']) and 'no se envía' in ms2 and 'A-0001-00001234' in fac and 'Diamante' in fac, {'ms': ms, 'ms2': ms2, 'r3': r3, 'jobs': db['jobs']})
+                res('RX-22 aprobado sin PDF registrado: «Generar PDF definitivo» lo guarda; el correo esperaba el PDF y, se envía en la demo; muestra la factura y la sucursal Diamante',
+                    'espera el PDF' in ms and r3['pdf'] and any(j['to'] == 'sofia@example.org' and j['st'] == 'SENT' for j in db['jobs']) and 'enviado' in ms2 and 'A-0001-00001234' in fac and 'Diamante' in fac, {'ms': ms, 'ms2': ms2, 'r3': r3, 'jobs': db['jobs']})
                 # ===== RX-23 · ESCRITORIO (1366×900): «+», formulario y bandeja =====
                 ctxd = await b.new_context(viewport={'width': 1366, 'height': 900}, accept_downloads=True); pgd = await ctxd.new_page(); pgd.on('pageerror', lambda e: errores.append('D:' + str(e)[:200]))
                 await pgd.goto(f'http://127.0.0.1:{dp.PORT}/'); await cc.sync(pg, pgd)

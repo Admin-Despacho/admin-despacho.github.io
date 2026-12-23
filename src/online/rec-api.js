@@ -130,7 +130,7 @@ export const DemoRec = {
     const prev = R.ops.find(o => o.op_id === opId); if (prev) { if (prev.actor !== me.id || prev.receipt_id !== id) throw E('OP_REUSED'); return { ...prev.result, repeated: true }; }
     const pr = this._recProblem(); if (pr) throw E('REC_TESORERIA_SIN_CONFIGURAR', pr);
     const e = String(email || '').trim().toLowerCase() || null; if (e && !okEmail(e)) throw E('BAD_EMAIL', 'el correo del destinatario no es válido');
-    if (data.tipo === 'CLIENTE' && (!e || e.endsWith('.invalid'))) throw E('EMAIL_REQUIRED','Ingresá el correo del cliente');
+    if ((!e || e.endsWith('.invalid'))) throw E('EMAIL_REQUIRED','Ingresá el correo del destinatario');
     const v = validar({...data, recibe:{ nombre:me.full_name, ref:me.id, padron:'USUARIO' }});
     for (const a of v.d.adjuntos) if (a.path !== 'R/' + id + '/' + a.sha256 + '.' + EXT[a.mime] || !R.files[a.path]) throw E('BAD_ATTACHMENT', 'comprobante inválido o no subido');
     let r = R.receipts.find(x => x.id === id), ver;
@@ -174,7 +174,7 @@ export const DemoRec = {
     if (r.status !== 'PENDIENTE') throw E('CONFLICT', 'el recibo ' + fmtRec(r.number) + ' ya está ' + r.status + ' (por ' + (r.resolved_by ? this._comName(r.resolved_by) : '—') + ')');
     if (r.version !== version) throw E('CONFLICT', 'llegó una versión nueva del recibo; revisala antes de resolver');
     const to = e === undefined ? r.email : e;
-    if (act === 'APROBAR' && r.data.tipo === 'CLIENTE' && (!to || !okEmail(to) || to.endsWith('.invalid'))) throw E('EMAIL_REQUIRED','Ingresá el correo del cliente');
+    if (act === 'APROBAR' && (!to || !okEmail(to) || to.endsWith('.invalid'))) throw E('EMAIL_REQUIRED','Ingresá el correo del destinatario');
     if (act === 'APROBAR' && e !== undefined) r.email = e;
     Object.assign(r, { status: act === 'APROBAR' ? 'APROBADO' : act === 'DEVOLVER' ? 'DEVUELTO' : 'RECHAZADO', resolved_by: me.id, resolved_as: como, resolved_at: ahora(), resolution_reason: why, updated_at: ahora() });
     this._recEv(r, r.version, r.status, me.id, { motivo: why, email: r.email, total_cents: r.total_cents, moneda: r.currency, como });

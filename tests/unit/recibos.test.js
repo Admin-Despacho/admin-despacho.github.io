@@ -40,11 +40,12 @@ describe('RX · borrador → servidor', () => {
     expect(validarBorrador(d, null).join(' ')).toMatch(/indicá el medio/);
     d.lineas[0].detalle = 'Mercado Pago'; d.email = 'mal@'; expect(validarBorrador(d, null).join(' ')).toMatch(/correo/);
     d.email = ''; expect(validarBorrador(d, null).join(' ')).toMatch(/completá el número/);
+    expect(validarBorrador(d,null).join(' ')).toMatch(/correo del destinatario es obligatorio/); d.email='qa@example.org';
     d.imputaciones=[{tipo:'FACTURA',numero:'001',importe:'5,5'},{tipo:'NDP',numero:'001',importe:'5'}];
     expect(validarBorrador(d, null)).toEqual([]);
     expect(aServidor(d).imputaciones.map(f=>f.importe_cents)).toEqual([550,500]);
     d.imputaciones[1].importe='5,01'; expect(validarBorrador(d,null).join(' ')).toMatch(/supera/);
-    d.imputaciones[1].importe='5'; d.tipo='CLIENTE'; expect(validarBorrador(d,null).join(' ')).toMatch(/correo/);
+    d.imputaciones[1].importe='5'; d.tipo='CLIENTE'; d.email=''; expect(validarBorrador(d,null).join(' ')).toMatch(/correo/);
     d.tipo='COLABORADOR';
     expect(validarBorrador(d, { require_signatures: true }).join(' ')).toMatch(/Faltan las firmas/);
     d.lineas[0].importe = '0'; expect(validarBorrador(d, null).join(' ')).toMatch(/mayor a cero/);
@@ -100,18 +101,18 @@ describe('RX · demo (mismas reglas que el servidor)', () => {
     await api.recSetConfig({ enabled: true, treasurer_id: 'u-wilfredo', require_signatures: false }); });
   it('RXU-10 apagado: nada se registra', async () => {
     await api.recSetConfig({ enabled: false }); await as('comercial.montecaseros@okdespacho.demo');
-    await expect(api.recSubmit(uid(1), null, datos(), [], null, null, 'op1')).rejects.toMatchObject({ code: 'REC_DISABLED' });
+    await expect(api.recSubmit(uid(1), null, datos(), [], 'qa@example.org', null, 'op1')).rejects.toMatchObject({ code: 'REC_DISABLED' });
   });
   it('RXU-11 numeración correlativa; reintento con la misma operación no duplica; firma repetida se rechaza', async () => {
     await as('comercial.montecaseros@okdespacho.demo');
-    const a = await api.recSubmit(uid(1), null, datos(), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(1) }, { rol: 'RECIBE', aclaracion: 'L', png_b64: PNG(2) }], null, null, 'op1');
-    const a2 = await api.recSubmit(uid(1), null, datos(), [], null, null, 'op1');
-    const b = await api.recSubmit(uid(2), null, datos(), [], null, null, 'op2');
+    const a = await api.recSubmit(uid(1), null, datos(), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(1) }, { rol: 'RECIBE', aclaracion: 'L', png_b64: PNG(2) }], 'qa@example.org', null, 'op1');
+    const a2 = await api.recSubmit(uid(1), null, datos(), [], 'qa@example.org', null, 'op1');
+    const b = await api.recSubmit(uid(2), null, datos(), [], 'qa@example.org', null, 'op2');
     expect([a.numero, a2.numero, a2.repeated, b.numero, a.signed, b.signed]).toEqual(['0000001', '0000001', true, '0000002', true, false]);
     await as('wilfredo@okdespacho.demo'); await api.recResolve(uid(1), 1, 'DEVOLVER', 'corregir', null, 'op3');
     await as('comercial.montecaseros@okdespacho.demo');
-    await expect(api.recSubmit(uid(1), 1, datos(), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(1) }], null, null, 'op4')).rejects.toMatchObject({ code: 'SIGNATURE_REUSED' });
-    const v2 = await api.recSubmit(uid(1), 1, datos({ concepto: 'corregido' }), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(3) }, { rol: 'RECIBE', aclaracion: 'L', png_b64: PNG(4) }], null, null, 'op5');
+    await expect(api.recSubmit(uid(1), 1, datos(), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(1) }], 'qa@example.org', null, 'op4')).rejects.toMatchObject({ code: 'SIGNATURE_REUSED' });
+    const v2 = await api.recSubmit(uid(1), 1, datos({ concepto: 'corregido' }), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(3) }, { rol: 'RECIBE', aclaracion: 'L', png_b64: PNG(4) }], 'qa@example.org', null, 'op5');
     expect([v2.numero, v2.version, v2.status]).toEqual(['0000001', 2, 'PENDIENTE']);
   });
   it('RXU-12 solo el tesorero configurado (o Administración General) resuelve; motivo obligatorio; dos resoluciones → la segunda CONFLICT; aprobado inmutable', async () => {
@@ -123,15 +124,15 @@ describe('RX · demo (mismas reglas que el servidor)', () => {
     await expect(api.recResolve(uid(1), 1, 'RECHAZAR', 'tarde', null, 'opD')).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(ok.status).toBe('APROBADO'); expect((await api.recResolve(uid(1), 1, 'APROBAR', null, undefined, 'opC')).repeated).toBe(true);
     const d = await api.recDetail(uid(1)); expect(d.mail).toEqual([expect.objectContaining({ status: 'ESPERA_PDF', to: 'cliente@ejemplo.com' })]);
-    await as('comercial.montecaseros@okdespacho.demo'); await expect(api.recSubmit(uid(1), 1, datos(), [], null, null, 'opE')).rejects.toMatchObject({ code: 'CONFLICT' });
+    await as('comercial.montecaseros@okdespacho.demo'); await expect(api.recSubmit(uid(1), 1, datos(), [], 'qa@example.org', null, 'opE')).rejects.toMatchObject({ code: 'CONFLICT' });
   });
   it('RXU-13 Tesorería sin configurar: el envío avisa qué falta (no se asume nadie)', async () => {
     await api.recSetConfig({ treasurer_id: null }); await as('comercial.montecaseros@okdespacho.demo');
-    await expect(api.recSubmit(uid(1), null, datos(), [], null, null, 'op1')).rejects.toMatchObject({ code: 'REC_TESORERIA_SIN_CONFIGURAR' });
+    await expect(api.recSubmit(uid(1), null, datos(), [], 'qa@example.org', null, 'op1')).rejects.toMatchObject({ code: 'REC_TESORERIA_SIN_CONFIGURAR' });
     await as('gabriela@okdespacho.demo'); await expect(api.recSetConfig({ treasurer_id: 'u-franco' })).rejects.toMatchObject({ code: 'BAD_TREASURER' });
   });
   it('RXU-14 la alarma suena solo para Tesorería y nunca escala (tampoco a Maxi)', async () => {
-    await as('comercial.montecaseros@okdespacho.demo'); await api.recSubmit(uid(1), null, datos(), [], null, null, 'op1');
+    await as('comercial.montecaseros@okdespacho.demo'); await api.recSubmit(uid(1), null, datos(), [], 'qa@example.org', null, 'op1');
     expect((await api.comMyAlarms()).length).toBe(0);
     await as('maxi@okdespacho.demo'); expect((await api.comMyAlarms()).length).toBe(0);
     await as('gabriela@okdespacho.demo'); expect((await api.comMyAlarms()).length).toBe(0);
@@ -142,8 +143,8 @@ describe('RX · demo (mismas reglas que el servidor)', () => {
     const api2 = new DemoApi(mem()); await api2.signIn('gabriela@okdespacho.demo', 'demo');
     const c0 = await api2.recConfig(); expect(c0.require_signatures).toBe(true); await api2.recSetConfig({ enabled: true });
     await api2.signIn('comercial.montecaseros@okdespacho.demo', 'demo');
-    await expect(api2.recSubmit(uid(1), null, datos(), [], null, null, 'op1')).rejects.toMatchObject({ code: 'SIGNATURES_REQUIRED' });
-    await api2.recSubmit(uid(1), null, datos(), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(1) }, { rol: 'RECIBE', aclaracion: 'L', png_b64: PNG(2) }], null, 'DIAMANTE', 'op2');
+    await expect(api2.recSubmit(uid(1), null, datos(), [], 'qa@example.org', null, 'op1')).rejects.toMatchObject({ code: 'SIGNATURES_REQUIRED' });
+    await api2.recSubmit(uid(1), null, datos(), [{ rol: 'ENTREGA', aclaracion: 'M', png_b64: PNG(1) }, { rol: 'RECIBE', aclaracion: 'L', png_b64: PNG(2) }], 'qa@example.org', 'DIAMANTE', 'op2');
     await api2.signIn('gabriela@okdespacho.demo', 'demo'); const cg = await api2.recConfig(); expect([cg.can.resolve, cg.can.treasury, cg.pending]).toEqual([true, false, 1]);
     const ap = await api2.recResolve(uid(1), 1, 'APROBAR', null, undefined, 'op3'); expect([ap.status, ap.resolved_as]).toEqual(['APROBADO', 'ADMINISTRACION']);
     const d = await api2.recDetail(uid(1)); expect([d.resolved_as, d.branch, d.resolved_by]).toEqual(['ADMINISTRACION', 'DIAMANTE', expect.stringMatching(/Gabriela/)]);
