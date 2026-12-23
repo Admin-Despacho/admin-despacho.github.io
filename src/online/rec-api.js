@@ -54,16 +54,19 @@ function validar(p) {
     if (typeof c !== 'number' || !Number.isSafeInteger(c) || c <= 0) throw E('BAD_AMOUNT', 'el importe tiene que ser mayor a cero (renglón ' + (i + 1) + ')');
     if (med === 'OTRO' && !txt(l.detalle, 120)) throw E('BAD_METHOD', 'en «Otro» indicá el medio (renglón ' + (i + 1) + ')');
     tot += c; return { medio: med, detalle: txt(l.detalle, 120), referencia: txt(l.referencia, 120), importe_cents: c }; });
-  let fac = null; const f = p.factura;
-  if (f && (txt(f.numero, 40) || f.fecha || f.importe_cents != null)) {
-    if (!txt(f.numero, 40)) throw E('BAD_INVOICE', 'falta el número de factura');
-    if (f.importe_cents != null && !(Number.isSafeInteger(f.importe_cents) && f.importe_cents > 0)) throw E('BAD_INVOICE', 'importe de factura inválido');
-    fac = { numero: txt(f.numero, 40), fecha: f.fecha || null, importe_cents: f.importe_cents == null ? null : f.importe_cents };
+  const imputaciones = p.imputaciones || (p.factura ? [p.factura] : []);
+  const seen=new Set(); let suma=0;
+  if (!imputaciones.length) throw E('BAD_INVOICE','Cargá una factura o NDP');
+  for (const f of imputaciones) {
+    const key=(f.tipo || 'FACTURA')+':'+String(f.numero||'').trim().toUpperCase();
+    if (!txt(f.numero,40) || seen.has(key) || !Number.isSafeInteger(f.importe_cents) || f.importe_cents<=0) throw E('BAD_INVOICE','Revisá número e importe');
+    seen.add(key); suma+=f.importe_cents;
   }
+  if (suma>tot) throw E('BAD_INVOICE','La suma imputada supera el total');
   const party = x => ({ nombre: txt(x.nombre, 120), padron: txt(x.padron, 20), ref: txt(x.ref, 60), doc: txt(x.doc, 20) });
-  return { d: { tipo: p.tipo, moneda: cur, concepto: txt(p.concepto, 300), lineas, factura: fac, adjuntos: (p.adjuntos || []).slice(0, 5), entrega: party(p.entrega), recibe: party(p.recibe), observaciones: txt(p.observaciones, 500) }, total: tot, currency: cur };
+  return { d: { tipo: p.tipo, moneda: cur, concepto: txt(p.concepto, 300), lineas, factura: null, imputaciones, adjuntos: (p.adjuntos || []).slice(0, 5), entrega: party(p.entrega), recibe: party(p.recibe), observaciones: txt(p.observaciones, 500) }, total: tot, currency: cur };
 }
-const CAMPOS = ['tipo', 'moneda', 'concepto', 'entrega', 'recibe', 'lineas', 'factura', 'adjuntos', 'observaciones'];
+const CAMPOS = ['tipo', 'moneda', 'concepto', 'entrega', 'recibe', 'lineas', 'factura', 'imputaciones', 'adjuntos', 'observaciones'];
 export const recDiff = (a, b, ea, eb) => CAMPOS.filter(k => JSON.stringify(a && a[k]) !== JSON.stringify(b && b[k])).map(k => ({ campo: k, antes: a ? a[k] : null, ahora: b ? b[k] : null }))
   .concat((ea || null) !== (eb || null) ? [{ campo: 'email', antes: ea || null, ahora: eb || null }] : []);
 

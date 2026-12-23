@@ -10,7 +10,7 @@ import { hasPerm } from '../../supabase/functions/_shared/rules.js';
 const mem = () => { const m = new Map(); return { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
 const PNG = n => 'iVBORw0KGgo' + 'A'.repeat(20) + n;   // «firma» PNG distinta por número (la demo verifica el encabezado y el hash)
 const datos = (over = {}) => ({ tipo: 'COLABORADOR', moneda: 'ARS', concepto: 'Rendición QA', entrega: { nombre: 'Martín Gómez' }, recibe: { nombre: 'Lucía Pérez' },
-  lineas: [{ medio: 'EFECTIVO', importe_cents: 15000000 }, { medio: 'TRANSFERENCIA', detalle: 'Banco QA', referencia: 'OP 1', importe_cents: 7500050 }], factura: null, adjuntos: [], ...over });
+  lineas: [{ medio: 'EFECTIVO', importe_cents: 15000000 }, { medio: 'TRANSFERENCIA', detalle: 'Banco QA', referencia: 'OP 1', importe_cents: 7500050 }], factura: null, imputaciones:[{tipo:'FACTURA',numero:'QA-01',importe_cents:100}], adjuntos: [], ...over });
 const uid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 
 describe('RX · importes en centavos y en letras', () => {
@@ -39,8 +39,13 @@ describe('RX · borrador → servidor', () => {
     expect(aServidor(d).lineas[0].importe_cents).toBe(1050);
     expect(validarBorrador(d, null).join(' ')).toMatch(/indicá el medio/);
     d.lineas[0].detalle = 'Mercado Pago'; d.email = 'mal@'; expect(validarBorrador(d, null).join(' ')).toMatch(/correo/);
-    d.email = ''; d.factura = { numero: '', fecha: '2026-12-20', importe: '' }; expect(validarBorrador(d, null).join(' ')).toMatch(/Factura: falta el número/);
-    d.factura = { numero: '', fecha: '', importe: '' }; expect(validarBorrador(d, null)).toEqual([]);
+    d.email = ''; expect(validarBorrador(d, null).join(' ')).toMatch(/completá el número/);
+    d.imputaciones=[{tipo:'FACTURA',numero:'001',importe:'5,5'},{tipo:'NDP',numero:'001',importe:'5'}];
+    expect(validarBorrador(d, null)).toEqual([]);
+    expect(aServidor(d).imputaciones.map(f=>f.importe_cents)).toEqual([550,500]);
+    d.imputaciones[1].importe='5,01'; expect(validarBorrador(d,null).join(' ')).toMatch(/supera/);
+    d.imputaciones[1].importe='5'; d.tipo='CLIENTE'; expect(validarBorrador(d,null).join(' ')).toMatch(/correo/);
+    d.tipo='COLABORADOR';
     expect(validarBorrador(d, { require_signatures: true }).join(' ')).toMatch(/Faltan las firmas/);
     d.lineas[0].importe = '0'; expect(validarBorrador(d, null).join(' ')).toMatch(/mayor a cero/);
   });

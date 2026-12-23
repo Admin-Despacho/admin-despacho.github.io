@@ -100,6 +100,7 @@ async def main():
                     menu == ['Cargar nueva solicitud', 'Cargar nuevo recibo'] and sol['form'] and sol['tab'].get('tab') == 'comercial', {'menu': menu, 'sol': sol})
                 # ===== RX-04 · «Cargar nuevo recibo»: padrón, correo sugerido editable, pago mixto en centavos y en letras =====
                 await toque(pg, '#comPlus'); await toque(pg, '[data-rx-rec]'); await pg.wait_for_selector('[data-rx-send]')
+                await escribir(pg, '[data-fa="numero"]', '0001-00000001'); await escribir(pg, '[data-fa="importe"]', '100')
                 await escribir(pg, '[data-p="entrega"]', 'Martín'); await pg.wait_for_selector('[data-sugg="entrega"] button', timeout=5000); await toque(pg, '[data-sugg="entrega"] button')
                 await pg.wait_for_timeout(500); mail_sug = await pg.input_value('[data-f="email"]')
                 assert await pg.input_value('[data-p="recibe"][readonly]'); await pg.wait_for_timeout(500)
@@ -133,6 +134,7 @@ async def main():
                 await pg.evaluate('()=>document.querySelector("[data-rx-right]").scrollIntoView({block:"start"})'); await pg.screenshot(path=os.path.join(OUT, '03_vista_borrador_movil.png'), full_page=False)
                 # ===== RX-06 · borradores: un SEGUNDO recibo desde «+» y ambos sobreviven a la recarga =====
                 await toque(pg, '#comPlus'); await toque(pg, '[data-rx-rec]'); await pg.wait_for_selector('[data-rx-send]')
+                await escribir(pg, '[data-fa="numero"]', '0001-00000001'); await escribir(pg, '[data-fa="importe"]', '100')
                 await escribir(pg, '[data-p="entrega"]', 'Cliente Mostrador QA'); assert await pg.input_value('[data-p="recibe"][readonly]'); await escribir(pg, '[data-f="concepto"]', 'Pago a cuenta en dólares')
                 await pg.select_option('[data-f="moneda"]', 'USD'); await escribir(pg, '[data-rx-line="0"] [data-k="importe"]', '1.250'); await pg.wait_for_timeout(600)
                 await pg.reload(); await pg.wait_for_timeout(2200); await push_later(pg); await minimizar(pg); await vista(pg)
@@ -295,6 +297,7 @@ async def main():
                 await pgd.goto(f'http://127.0.0.1:{dp.PORT}/'); await cc.sync(pg, pgd)
                 await relog(pgd, COM); await vista(pgd, 'comercial'); await toque(pgd, '#comPlus'); await pgd.wait_for_selector('[data-rx-menu]'); await pgd.screenshot(path=os.path.join(OUT, '12_menu_mas_escritorio.png'))
                 await toque(pgd, '[data-rx-rec]'); await pgd.wait_for_selector('[data-rx-send]')
+                await escribir(pgd, '[data-fa="numero"]', '0001-00000001'); await escribir(pgd, '[data-fa="importe"]', '100')
                 await escribir(pgd, '[data-p="entrega"]', 'Lucía'); await pgd.wait_for_selector('[data-sugg="entrega"] button'); await toque(pgd, '[data-sugg="entrega"] button')
                 assert await pgd.input_value('[data-p="recibe"][readonly]'); await escribir(pgd, '[data-f="concepto"]', 'Rendición de cobranzas (escritorio)')
                 await escribir(pgd, '[data-rx-line="0"] [data-k="importe"]', '98.765,43'); await toque(pgd, '[data-rx-addline]'); await pgd.select_option('[data-rx-line="1"] [data-k="medio"]', 'OTRO'); await pgd.wait_for_timeout(300)

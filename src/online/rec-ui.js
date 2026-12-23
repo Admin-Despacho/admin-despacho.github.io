@@ -79,6 +79,16 @@ export const drafts = {
   async put(d) { d.updated_at = new Date().toISOString(); return tx('readwrite', s => s ? s.put(d) : (memo[d.id] = d, { result: d.id })); },
   async del(id) { return tx('readwrite', s => s ? s.delete(id) : (delete memo[id], { result: true })); }
 };
+const nuevaImputacion = () => ({tipo:'FACTURA',numero:'',importe:''});
+const comprobantes = d => d.imputaciones?.length ? d.imputaciones : d.factura ? [d.factura] : [];
+const editarImputaciones = d => comprobantes(d).length ? comprobantes(d).map(f => ({
+  tipo:f.tipo || 'FACTURA', numero:f.numero || '', importe:f.importe_cents ? pesos(f.importe_cents).slice(2) : f.importe || ''
+})) : [nuevaImputacion()];
+const textoImp = (f,cur) => (f.tipo === 'NDP' ? 'NDP' : 'Factura') + ' Nº ' + (f.numero || '—') + (f.fecha ? ' · ' + dmy(f.fecha) : '') + (f.importe_cents ? ' · ' + pesos(f.importe_cents,cur) : '');
+const resumenImp = (lista, total, cur) => {
+  const suma = totalDe(lista);
+  return 'Imputado ' + pesos(suma,cur) + (suma > total ? ' · Excede por ' : ' · Sin imputar ') + pesos(Math.abs(total-suma),cur);
+};
 export function receptor(me) {
   return { nombre: String(me.full_name || '').trim().slice(0,120), ref: me.id, padron: 'USUARIO' };
 }
@@ -92,19 +102,19 @@ export function elegirEntrega(d, x) {
 const mailValido = m => m.length <= 200 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$/.test(m) && !/[.]invalid$/i.test(m);
 export function nuevoBorrador(me, rcfg) {
   return { id: uuid(), owner: me.id, version: null, created_at: new Date().toISOString(), tipo: 'COLABORADOR', branch: (rcfg && rcfg.branch) || 'MONTECASEROS', moneda: 'ARS',
-    entrega: { nombre: '' }, recibe: receptor(me), concepto: '', lineas: [{ medio: 'EFECTIVO', detalle: '', referencia: '', importe: '' }], factura: { numero: '', fecha: '', importe: '' },
+    entrega: { nombre: '' }, recibe: receptor(me), concepto: '', lineas: [{ medio: 'EFECTIVO', detalle: '', referencia: '', importe: '' }], imputaciones: [nuevaImputacion()],
     adjuntos: [], email: '', email_sug: null, observaciones: '', firmas: {}, op: null };
 }
 // datos que se firman: si cambian, las firmas se invalidan
 // (los comprobantes adjuntos y el correo no se firman: agregarlos no quita las firmas)
-const firmado = d => JSON.stringify([d.tipo, d.moneda, d.concepto, d.entrega && d.entrega.nombre, d.recibe && d.recibe.nombre, d.lineas.map(l => [l.medio, l.detalle, l.referencia, centavos(l.importe)]), d.factura, d.observaciones]);
+const firmado = d => JSON.stringify([d.tipo, d.moneda, d.concepto, d.entrega && d.entrega.nombre, d.recibe && d.recibe.nombre, d.lineas.map(l => [l.medio, l.detalle, l.referencia, centavos(l.importe)]), comprobantes(d), d.observaciones]);
 export function aServidor(d) {   // borrador → datos del servidor (centavos)
-  const f = d.factura || {}, fi = centavos(f.importe);
+
   return { tipo: d.tipo, moneda: d.moneda, concepto: d.concepto, observaciones: d.observaciones || null,
     entrega: { nombre: d.entrega.nombre, padron: d.entrega.padron || null, ref: d.entrega.ref || null, doc: d.entrega.doc || null },
     recibe: { nombre: d.recibe.nombre, padron: d.recibe.padron || null, ref: d.recibe.ref || null, doc: d.recibe.doc || null },
     lineas: d.lineas.map(l => ({ medio: l.medio, detalle: l.detalle || null, referencia: l.referencia || null, importe_cents: centavos(l.importe) })),
-    factura: f.numero || f.fecha || f.importe ? { numero: f.numero || null, fecha: f.fecha || null, importe_cents: Number.isFinite(fi) ? fi : null } : null,
+    imputaciones: comprobantes(d).map(f => ({tipo:f.tipo || 'FACTURA',numero:String(f.numero || '').trim(),importe_cents:centavos(f.importe) || 0})),
     adjuntos: (d.adjuntos || []).filter(a => a.path).map(a => ({ path: a.path, sha256: a.sha256, mime: a.mime, size: a.size, nombre: a.nombre || null })) };
 }
 export function validarBorrador(d, rcfg) {
@@ -113,8 +123,16 @@ export function validarBorrador(d, rcfg) {
   if (!String(d.concepto || '').trim()) e.push('Completá el concepto.'); if (!d.lineas.length) e.push('Cargá al menos un medio de pago.');
   d.lineas.forEach((l, i) => { const c = centavos(l.importe); if (!Number.isFinite(c) || c <= 0) e.push('Renglón ' + (i + 1) + ': el importe tiene que ser un número mayor a cero (por ejemplo 150.000,00).');
     if (l.medio === 'OTRO' && !String(l.detalle || '').trim()) e.push('Renglón ' + (i + 1) + ': en «Otro» indicá el medio.'); });
-  const f = d.factura || {}; if ((f.fecha || f.importe) && !String(f.numero || '').trim()) e.push('Factura: falta el número.');
-  if (f.importe && !(centavos(f.importe) > 0)) e.push('Factura: el importe no es válido.');
+  const imputaciones = comprobantes(d), claves = new Set();
+  if (!imputaciones.length) e.push('Cargá una factura o NDP.');
+  imputaciones.forEach((f,i) => {
+    const n = String(f.numero || '').trim(), clave = (f.tipo || 'FACTURA') + ':' + n.toUpperCase();
+    if (!n || n.length > 40) e.push('Factura o NDP ' + (i+1) + ': completá el número.');
+    else if (claves.has(clave)) e.push('Factura o NDP repetida: ' + n);
+    claves.add(clave);
+    if (!(centavos(f.importe)>0)) e.push('Factura o NDP ' + (i+1) + ': completá un importe mayor a cero.');
+  });
+  if (totalDe(imputaciones)>totalDe(d.lineas)) e.push('La suma imputada supera el total recibido.');
   if (d.tipo === 'CLIENTE' && !mailValido(String(d.email || '').trim())) e.push('Ingresá un correo válido del cliente. Es obligatorio.');
   else if (d.email && !/^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(String(d.email).trim())) e.push('El correo del destinatario no es válido.');
   if (rcfg && rcfg.require_signatures && !(d.firmas.ENTREGA && d.firmas.RECIBE)) e.push('Faltan las firmas de quien entrega y de quien recibe.');
@@ -131,7 +149,8 @@ export function vistaHtml(v) {
     : est === 'BORRADOR' ? '<div class="rx-band draft">BORRADOR · SIN NÚMERO · SIN VALIDEZ</div>' : '<div class="rx-band warn">PENDIENTE DE VALIDACIÓN POR TESORERÍA</div>';
   const fir = rol => { const f = (v.firmas || []).find(x => x.rol === rol); return '<div class="rx-sig">' + (f && f.png_b64 ? '<img alt="Firma" src="data:image/png;base64,' + esc(f.png_b64) + '">' : '<div class="rx-sig-empty"></div>') +
     '<b>' + esc(f ? f.aclaracion : rol === 'ENTREGA' ? d.entrega.nombre : d.recibe.nombre) + '</b><span>Firma y aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span></div>'; };
-  const fac = d.factura ? '<div class="rx-fac"><b>CORRESPONDIENTE A</b> Factura Nº ' + esc(d.factura.numero) + (d.factura.fecha ? ' · fecha ' + esc(dmy(d.factura.fecha)) : '') + (d.factura.importe_cents ? ' · importe ' + esc(pesos(d.factura.importe_cents, cur)) : '') + '</div>' : '';
+  const listaImp = comprobantes(d);
+  const fac = listaImp.length ? '<div class="rx-fac"><b>FACTURA O NDP A IMPUTAR</b>' + listaImp.map(f => '<div>' + esc(textoImp(f,cur)) + '</div>').join('') + (d.imputaciones?.length ? '<b>' + esc(resumenImp(listaImp,v.total_cents,cur)) + '</b>' : '') + '</div>' : '';
   const medios = d.lineas.length > 1 && new Set(d.lineas.map(l => l.medio)).size > 1 ? 'Pago mixto' : MED[d.lineas[0] && d.lineas[0].medio] || '';
   return '<div class="rx-paper" data-rx-paper><div class="rx-head"><img class="rx-logo" src="/recibos/logo-ok-accesorios.png" alt="OK Accesorios"><div class="rx-title"><div class="rx-box">RECIBO (X)</div><div class="rx-num">Nº ' + esc(v.numero || '———') + '</div></div></div>' +
     '<div class="rx-emp">' + EMPRESA.dir + ' · CUIT ' + EMPRESA.cuit + '</div>' +
@@ -180,12 +199,25 @@ export async function reciboPdf(v) {
   }
   doc.setFillColor(232, 240, 252); doc.rect(L, y, R - L, 8, 'F'); doc.setFont('helvetica', 'bold'); doc.setTextColor(...AZ); doc.text('TOTAL RECIBIDO · ' + cur + (mixto ? ' · PAGO MIXTO' : ''), cols[0] + 2, y + 5.5); doc.text(pesos(v.total_cents, cur), R - 2, y + 5.5, { align: 'right' }); y += 15;
   doc.setFont('helvetica', 'normal'); doc.setTextColor(20);
-  if (d.factura) { doc.setFont('helvetica', 'bold'); doc.setTextColor(...AZ); doc.text('CORRESPONDIENTE A', L, y); doc.setFont('helvetica', 'normal'); doc.setTextColor(20);
-    doc.text('Factura Nº ' + d.factura.numero + (d.factura.fecha ? '   Fecha: ' + dmy(d.factura.fecha) : '') + (d.factura.importe_cents ? '   Importe: ' + pesos(d.factura.importe_cents, cur) : ''), L + 42, y); y += 9; }
+  const filas = comprobantes(d);
+  if (filas.length) {
+    const renglon = (t,bold) => {
+      doc.setFont('helvetica',bold ? 'bold':'normal'); doc.setFontSize(10);
+      for (const line of doc.splitTextToSize(t,R-L)) {
+        if (y>260) { doc.addPage(); y=22; }
+        doc.text(line,L,y); y+=6;
+      }
+    };
+    renglon('FACTURA O NDP A IMPUTAR',true);
+    filas.forEach(f => renglon(textoImp(f,cur),false));
+    if (d.imputaciones?.length) renglon(resumenImp(filas,v.total_cents,cur),true);
+    doc.setFont('helvetica','normal'); y+=3;
+  }
+  if (y>235 && d.observaciones) { doc.addPage(); y=22; }
   if (d.observaciones) { const ls = doc.splitTextToSize('Observaciones: ' + d.observaciones, R - L); doc.setFontSize(9); doc.text(ls, L, y); y += ls.length * 4.2 + 4; doc.setFontSize(10); }
-  if (y > 225) { doc.addPage(); doc.setFillColor(...AZ); doc.rect(0, 0, 12, 297, 'F'); y = 30; }
+  if (y > 177) { doc.addPage(); doc.setFillColor(...AZ); doc.rect(0, 0, 12, 297, 'F'); y = 30; }
   // firmas
-  y = Math.max(y + 6, 200); const sx = [L, 112], sw = 84;
+  y = Math.max(y + 29, 200); const sx = [L, 112], sw = 84;
   ['ENTREGA', 'RECIBE'].forEach((rol, i) => { const f = (v.firmas || []).find(x => x.rol === rol);
     if (f && f.png_b64) try { doc.addImage('data:image/png;base64,' + f.png_b64, 'PNG', sx[i] + 7, y - 24, 70, 22, 'firma' + rol, 'FAST'); } catch (e) { }
     doc.setDrawColor(60); doc.line(sx[i], y, sx[i] + sw, y); doc.setFontSize(9.5); doc.setFont('helvetica', 'bold');
@@ -291,6 +323,7 @@ export async function vRecibos(m, ctx) {
     form(d, L, Rt);
   }
   function form(d, L, Rt) {
+    if (!d.imputaciones?.length) d.imputaciones = editarImputaciones(d);
     const actual = receptor(me);
     if (d.recibe.nombre !== actual.nombre || (d.recibe.ref && d.recibe.ref !== actual.ref)) {
       d.firmas = {}; d.sig_fp = null; if (d.acl) delete d.acl.RECIBE;
@@ -315,8 +348,12 @@ export async function vRecibos(m, ctx) {
       '<div class="sectionhead" style="margin-top:12px"><h2>Detalle del pago</h2><label class="field" style="margin:0"><span class="az-sr">Moneda</span><select data-f="moneda" aria-label="Moneda"><option value="ARS"' + (d.moneda === 'ARS' ? ' selected' : '') + '>ARS</option><option value="USD"' + (d.moneda === 'USD' ? ' selected' : '') + '>USD</option></select></label></div>' +
       '<div data-rx-lines>' + d.lineas.map(lineHtml).join('') + '</div>' +
       '<div class="rx-totrow"><button class="btn outline" type="button" data-rx-addline>+ Agregar medio</button><div><b class="rx-total" data-rx-total>' + esc(pesos(total(), d.moneda)) + '</b><small data-rx-letras>' + esc(enLetras(total(), d.moneda)) + '</small></div></div>' +
-      '<details class="rx-det"' + (d.factura.numero ? ' open' : '') + '><summary>Factura relacionada · Opcional</summary><div class="fg"><label class="field"><span>Número</span><input class="input" data-fa="numero" maxlength="40" value="' + esc(d.factura.numero) + '"></label>' +
-      '<label class="field"><span>Fecha</span><input class="input" type="date" data-fa="fecha" value="' + esc(d.factura.fecha) + '"></label><label class="field"><span>Importe</span><input class="input" inputmode="decimal" data-fa="importe" value="' + esc(d.factura.importe) + '"></label></div></details>' +
+      '<section class="rx-det"><h3>Factura o NDP a imputar</h3><small>Obligatorio · Cargá el importe de este recibo que corresponde a cada comprobante.</small>' +
+      d.imputaciones.map((f,i) => '<div class="fg" data-imp="'+i+'"><label class="field"><span>Tipo</span><select data-fa="tipo"><option value="FACTURA">Factura</option><option value="NDP"'+(f.tipo==='NDP'?' selected':'')+'>NDP</option></select></label>' +
+        '<label class="field"><span>Número</span><input class="input" required data-fa="numero" maxlength="40" value="'+esc(f.numero)+'"></label>' +
+        '<label class="field"><span>Importe a imputar</span><input class="input" required inputmode="decimal" data-fa="importe" placeholder="0,00" value="'+esc(f.importe)+'"></label>' +
+        (d.imputaciones.length>1 ? '<button type="button" class="btn ghost" data-quitar>Quitar</button>' : '') + '</div>').join('') +
+      '<button type="button" class="btn outline" data-agregar>+ Agregar factura o NDP</button><p data-resumen></p></section>' +
       '<details class="rx-det"' + (d.adjuntos.length ? ' open' : '') + '><summary>Comprobantes adjuntos · ' + d.adjuntos.length + ' de 5</summary><div class="rx-adjs">' + d.adjuntos.map((a, i) => '<div class="rx-adj">📎 ' + esc(a.nombre || 'comprobante') + ' · ' + Math.max(1, Math.round(a.size / 1024)) + ' KB <button class="btn ghost" type="button" data-rx-deladj="' + i + '">Quitar</button></div>').join('') +
       (d.adjuntos.length < 5 ? '<label class="btn outline"><input type="file" accept="image/*,application/pdf" data-rx-file hidden>+ Adjuntar foto o PDF</label>' : '') + '</div></details>' +
       '<label class="field"><span>Observaciones (opcional)</span><textarea rows="2" maxlength="500" data-f="observaciones">' + esc(d.observaciones) + '</textarea></label>' +
@@ -332,7 +369,13 @@ export async function vRecibos(m, ctx) {
       return { borrador: true, numero: d.numero || null, version: d.version ? d.version + 1 : 1, branch: d.branch, data: dd, total_cents: total(), currency: d.moneda, firmas: Object.entries(d.firmas).map(([rol, f]) => ({ rol, aclaracion: f.aclaracion, png_b64: f.png.split(',')[1] })) }; };
     let guard = null; const guardar = () => { clearTimeout(guard); guard = setTimeout(() => drafts.put(d), 250); };
     // si cambian datos firmados se invalidan las firmas (nunca se reutilizan)
-    const tocado = () => { if (Object.keys(d.firmas).length && d.sig_fp && firmado(d) !== d.sig_fp) { d.firmas = {}; d.sig_fp = null; toast('Cambiaste datos firmados: se quitaron las firmas. Hay que volver a firmar.');
+    const resumen = () => {
+      const el=L.querySelector('[data-resumen]');
+      el.textContent=resumenImp(d.imputaciones,total(),d.moneda);
+      el.className=totalDe(d.imputaciones)>total()?'note warn':'micro';
+    };
+    resumen();
+    const tocado = () => { resumen(); if (Object.keys(d.firmas).length && d.sig_fp && firmado(d) !== d.sig_fp) { d.firmas = {}; d.sig_fp = null; toast('Cambiaste datos firmados: se quitaron las firmas. Hay que volver a firmar.');
         L.querySelectorAll('[data-rx-sign]').forEach(b => { b.textContent = '✎ Firmar · ' + (b.dataset.rxSign === 'ENTREGA' ? 'Entrega' : 'Recibe'); }); }
       const t = total(); L.querySelector('[data-rx-total]').textContent = pesos(t, d.moneda); L.querySelector('[data-rx-letras]').textContent = enLetras(t, d.moneda); guardar(); preview(); };
     L.querySelectorAll('[data-acl]').forEach(el => el.oninput = () => { d.acl = d.acl || {}; d.acl[el.dataset.acl] = el.value; if (d.firmas[el.dataset.acl]) { delete d.firmas[el.dataset.acl]; d.sig_fp = Object.keys(d.firmas).length ? firmado(d) : null; toast('Cambiaste la aclaración: hay que volver a firmar.'); form(d, L, Rt); } guardar(); });
@@ -342,7 +385,13 @@ export async function vRecibos(m, ctx) {
         d.tipo = el.value; elegirEntrega(d, {nombre:''}); form(d, L, Rt); tocado(); return;
       }
       d[k] = el.value; tocado(); });
-    L.querySelectorAll('[data-fa]').forEach(el => el.oninput = () => { d.factura[el.dataset.fa] = el.value; tocado(); });
+    L.querySelectorAll('[data-imp]').forEach(row => {
+      const i = Number(row.dataset.imp);
+      row.querySelectorAll('[data-fa]').forEach(el => el.oninput = () => { d.imputaciones[i][el.dataset.fa] = el.value; tocado(); });
+      const quitar=row.querySelector('[data-quitar]');
+      if (quitar) quitar.onclick=()=>{d.imputaciones.splice(i,1);form(d,L,Rt);tocado();};
+    });
+    L.querySelector('[data-agregar]').onclick=()=>{d.imputaciones.push(nuevaImputacion());form(d,L,Rt);tocado();L.querySelectorAll('[data-fa="numero"]')[d.imputaciones.length-1].focus();};
     L.querySelectorAll('[data-rx-line]').forEach(row => { const i = +row.dataset.rxLine; row.querySelectorAll('[data-k]').forEach(el => el.oninput = el.onchange = () => { d.lineas[i][el.dataset.k] = el.value; if (el.dataset.k === 'medio') { form(d, L, Rt); tocado(); return; } tocado(); }); });
     L.querySelectorAll('[data-rx-delline]').forEach(b => b.onclick = () => { d.lineas.splice(+b.dataset.rxDelline, 1); form(d, L, Rt); tocado(); });
     L.querySelector('[data-rx-addline]').onclick = () => { d.lineas.push({ medio: 'TRANSFERENCIA', detalle: '', referencia: '', importe: '' }); form(d, L, Rt); tocado(); };
@@ -421,8 +470,8 @@ export async function vRecibos(m, ctx) {
     const evs = r.events || [], dev = [...evs].reverse().find(e => e.kind === 'DEVUELTO'), vers = r.versions || [];
     const prev = vers.length > 1 ? vers[vers.length - 2] : null, cur = vers[vers.length - 1];
     const fmtV = (k, v, c) => v == null ? '—' : k === 'lineas' ? v.map(l => (MED[l.medio] || l.medio) + ' ' + pesos(l.importe_cents, c) + (l.detalle || l.referencia ? ' (' + [l.detalle, l.referencia].filter(Boolean).join(' · ') + ')' : '')).join(' + ')
-      : k === 'entrega' || k === 'recibe' ? v.nombre : k === 'factura' ? 'Nº ' + v.numero + (v.fecha ? ' · ' + dmy(v.fecha) : '') + (v.importe_cents ? ' · ' + pesos(v.importe_cents, c) : '') : k === 'adjuntos' ? v.length + ' comprobante(s)' : String(v);
-    const CAMPO = { tipo: 'Tipo', moneda: 'Moneda', concepto: 'Concepto', entrega: 'Quién entrega', recibe: 'Quién recibe', lineas: 'Medios e importes', factura: 'Factura', adjuntos: 'Comprobantes', observaciones: 'Observaciones', email: 'Correo' };
+      : k === 'entrega' || k === 'recibe' ? v.nombre : k === 'imputaciones' ? v.map(f=>textoImp(f,c)).join(' + ') : k === 'factura' ? 'Nº ' + v.numero + (v.fecha ? ' · ' + dmy(v.fecha) : '') + (v.importe_cents ? ' · ' + pesos(v.importe_cents, c) : '') : k === 'adjuntos' ? v.length + ' comprobante(s)' : String(v);
+    const CAMPO = { tipo: 'Tipo', moneda: 'Moneda', concepto: 'Concepto', entrega: 'Quién entrega', recibe: 'Quién recibe', lineas: 'Medios e importes', factura: 'Factura', imputaciones:'Factura o NDP a imputar', adjuntos: 'Comprobantes', observaciones: 'Observaciones', email: 'Correo' };
     const cmp = prev ? recDiff(prev.data, cur.data, prev.email, cur.email) : [];
     const ok = r.status === 'APROBADO';
     Rt.innerHTML = '<div class="sectionhead"><h2>Recibo X · ' + esc(r.numero) + '</h2><span class="pill ' + pillCls[r.status] + '">' + esc(REC_ST[r.status]) + '</span></div>' +
@@ -454,7 +503,7 @@ export async function vRecibos(m, ctx) {
       const dd = { ...nuevoBorrador(me, rcfg), id: r.id, version: r.version, numero: r.numero, devolucion: dev && dev.detail ? dev.detail.motivo : r.resolution_reason, tipo: r.data.tipo, branch: r.branch, moneda: r.data.moneda,
         entrega: { ...r.data.entrega }, recibe: { ...r.data.recibe }, concepto: r.data.concepto, observaciones: r.data.observaciones || '', email: r.email || '',
         lineas: r.data.lineas.map(l => ({ medio: l.medio, detalle: l.detalle || '', referencia: l.referencia || '', importe: pesos(l.importe_cents, 'ARS').replace(/^\$\s*/, '') })),
-        factura: r.data.factura ? { numero: r.data.factura.numero || '', fecha: r.data.factura.fecha || '', importe: r.data.factura.importe_cents ? pesos(r.data.factura.importe_cents).replace(/^\$\s*/, '') : '' } : { numero: '', fecha: '', importe: '' },
+        imputaciones: editarImputaciones(r.data),
         adjuntos: (r.data.adjuntos || []).map(a => ({ ...a })), firmas: {} };   // las firmas NO se copian: hay que volver a firmar
       await drafts.put(dd); S.draft = dd.id; S.sub = 'carga'; vRecibos(m, ctx).catch(ctx.fail); };
     Rt.querySelectorAll('[data-rx-act]').forEach(b => b.onclick = async () => {
