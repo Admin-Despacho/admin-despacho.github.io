@@ -154,7 +154,13 @@ async def main():
                 err = await pg.evaluate(TXT, '[data-rx-err]')
                 await escribir(pg, '[data-f="email"]', 'martin.gomez.corregido@ejemplo.com'); await pg.wait_for_timeout(300)
                 await pg.evaluate('()=>{const b=document.querySelector("[data-rx-send]"); b.click(); b.click();}'); await pg.wait_for_timeout(2500)
-                db = await pg.evaluate(DB); t = await toast(pg)
+                sobre = pg.locator('[data-rx-sobre]')
+                await sobre.wait_for()
+                aviso = await sobre.text_content()
+                assert 'ES OBLIGATORIO' in aviso and '0000001' in aviso and 'Martín' in aviso
+                await toque(pg, '[data-rx-entendido]')
+                assert await sobre.count() == 0
+                db = await pg.evaluate(DB); t = aviso
                 res('RX-07 correo mal escrito: no envía y lo explica; con doble toque se crea UN solo recibo Nº 0000001 (las firmas siguen tras recargar)',
                     'correo del destinatario no es válido' in err and len(db['recs']) == 1 and db['recs'][0]['n'] == 1 and db['recs'][0]['tot'] == 24500075 and db['recs'][0]['signed'] and firmas_ok == 2 and '0000001' in t,
                     {'err': err, 'recs': db['recs'], 't': t, 'firmas': firmas_ok})

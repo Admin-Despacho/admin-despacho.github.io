@@ -289,6 +289,15 @@ export function wireRecAdmin(host, api, toast, after) {
 
 // ======================================================= PANTALLA =======================================================
 // ctx: { api, me, rcfg, toast, state, modal(), dead(), fail(e), refreshCfg() }
+function avisoSobre(envio) {
+  const cliente = envio.tipo === 'CLIENTE';
+  return '<section class="rx-sobre" data-rx-sobre role="status" tabindex="-1">' +
+    '<strong class="rx-sobre-ok">✓ Envío exitoso a Tesorería</strong>' +
+    '<p><b>ES OBLIGATORIO</b> escribir en el sobre el nombre ' + (cliente ? 'del cliente' : 'de quien entrega') + ' y el número de recibo asignado por la aplicación.</p>' +
+    '<div class="rx-sobre-datos"><span>' + (cliente ? 'Cliente' : 'Quién entrega') + '</span><strong>' + esc(envio.nombre) + '</strong><strong>Recibo N° ' + esc(envio.numero) + '</strong></div>' +
+    '<footer><span>Pendiente de aprobación de Tesorería.</span><button type="button" class="btn outline" data-rx-entendido>Entendido</button></footer></section>';
+}
+
 export async function vRecibos(m, ctx) {
   const { api, me, toast } = ctx; let rcfg = ctx.rcfg;
   const S = ctx.state.rec = ctx.state.rec || { sub: null, draft: null, sel: null, filter: 'PENDIENTE', q: '', scope: 'MIS', list: [], det: null };
@@ -300,6 +309,14 @@ export async function vRecibos(m, ctx) {
   m.innerHTML = '<div class="heading"><div><div class="eyebrow">TESORERÍA · RECIBO X</div><h1>Recibos digitales</h1><p class="lead">Entrega de dinero y control de Tesorería. Enviar el recibo no lo aprueba: lo valida Tesorería.</p></div></div>' +
     '<div class="rx-subs" role="tablist">' + subs.map(([k, l]) => '<button type="button" role="tab" class="chip' + (S.sub === k ? ' active' : '') + '" aria-selected="' + (S.sub === k) + '" data-rx-sub="' + k + '">' + l + (k === 'tesoreria' ? cnt : k === 'historial' && rcfg.returned ? ' <b class="rx-cnt warn">' + rcfg.returned + ' devuelto' + (rcfg.returned > 1 ? 's' : '') + '</b>' : '') + '</button>').join('') + '</div>' +
     '<div class="rx-grid"><section class="card" data-rx-left></section><section class="card rx-view" data-rx-right><p class="micro">Elegí o cargá un recibo para verlo acá.</p></section></div>';
+  if (ctx.envio) {
+    m.insertAdjacentHTML('afterbegin', avisoSobre(ctx.envio));
+    delete ctx.envio;
+    const aviso = m.querySelector('[data-rx-sobre]');
+    aviso.querySelector('[data-rx-entendido]').onclick = () => aviso.remove();
+    aviso.focus({preventScroll:true});
+    aviso.scrollIntoView({block:'center'});
+  }
   m.querySelectorAll('[data-rx-sub]').forEach(b => b.onclick = () => { S.sub = b.dataset.rxSub; S.sel = null; vRecibos(m, ctx).catch(ctx.fail); });
   const L = m.querySelector('[data-rx-left]'), Rt = m.querySelector('[data-rx-right]');
   const recargarCfg = async () => { try { rcfg = ctx.rcfg = await api.recConfig(); } catch (e) { } };
@@ -427,9 +444,12 @@ export async function vRecibos(m, ctx) {
         for (const a of d.adjuntos) if (!a.path) { const blob = await dataUrlBlob(a.dataUrl); Object.assign(a, await api.recUpload(d.id, { blob, mime: a.mime, size: a.size, sha256: a.sha256, name: a.nombre, dataUrl: a.dataUrl })); await drafts.put(d); }
         if (!d.op) { d.op = opId(); await drafts.put(d); }   // la MISMA operación en cada reintento: el servidor no duplica
         const firmas = Object.entries(d.firmas).map(([rol, f]) => ({ rol, aclaracion: f.aclaracion, png_b64: f.png.split(',')[1] }));
-        const r = await api.recSubmit(d.id, d.version, aServidor(d), firmas, String(d.email || '').trim() || null, d.branch, d.op);
+        const datos = aServidor(d);
+        const r = await api.recSubmit(d.id, d.version, datos, firmas, String(d.email || '').trim() || null, d.branch, d.op);
+        if (!r?.ok || !r.numero || r.id !== d.id) return fail('No se pudo confirmar el envío. Revisá el historial antes de reintentar.');
         await drafts.del(d.id); S.draft = null; S.sub = 'historial'; S.sel = r.id; await recargarCfg();
-        toast('Recibo X Nº ' + r.numero + ' enviado. Falta la aprobación de Tesorería.'); vRecibos(m, ctx).catch(ctx.fail);
+        ctx.envio = { numero:r.numero, nombre:datos.entrega.nombre, tipo:datos.tipo };
+        vRecibos(m, ctx).catch(ctx.fail);
       } catch (e) { if (/OP_REUSED|CONFLICT|SIGNATURE_REUSED/.test(String(e.message))) { d.op = null; if (/SIGNATURE_REUSED/.test(String(e.message))) { d.firmas = {}; d.sig_fp = null; } await drafts.put(d); }
         fail(esc(errMsg(e))); }
     };
@@ -444,7 +464,7 @@ export async function vRecibos(m, ctx) {
       '<div class="rx-filt"><select data-rx-st aria-label="Estado"><option value="">Todos los estados</option>' + Object.entries(REC_ST).map(([k, t]) => '<option value="' + k + '"' + (est === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
       '<input class="input" data-rx-q placeholder="Número, persona, concepto…" value="' + esc(S.q) + '"><button class="btn outline" type="button" data-rx-go>Buscar</button></div><div data-rx-list><p class="micro">Cargando…</p></div>';
     const sc = L.querySelector('[data-rx-scope]'); if (sc) sc.onchange = () => { S.scope = sc.value; S.sel = null; bandeja(L, Rt, S.scope); };
-    const go = () => { const v = L.querySelector('[data-rx-st]').value; if (tes) S.filter = v; else S.hfilter = v; S.q = L.querySelector('[data-rx-q]').value.trim(); bandeja(L, Rt, scope); };
+    const go = () => { m.querySelector('[data-rx-sobre]')?.remove(); const v = L.querySelector('[data-rx-st]').value; if (tes) S.filter = v; else S.hfilter = v; S.q = L.querySelector('[data-rx-q]').value.trim(); bandeja(L, Rt, scope); };
     L.querySelector('[data-rx-go]').onclick = go; L.querySelector('[data-rx-st]').onchange = go; L.querySelector('[data-rx-q]').onkeydown = ev => { if (ev.key === 'Enter') go(); };
     let items; try { items = await api.recList(scope, est || null, S.q || null, 50, null); } catch (e) { if (L.isConnected) ctx.fail(e); return; } if (!L.isConnected) return;
     S.list = items; const box = L.querySelector('[data-rx-list]');
@@ -452,7 +472,7 @@ export async function vRecibos(m, ctx) {
       '<small>' + esc(arFechaHora(r.submitted_at)) + ' · ' + esc(sucName(r.branch)) + ' · cargó ' + esc(String(r.author || '').split(' — ')[0]) + (r.version > 1 ? ' · versión ' + r.version : '') + (r.signed ? '' : ' · SIN FIRMAS') + '</small>' +
       '<small>' + esc(r.entrega) + ' → ' + esc(r.recibe) + ' · ' + esc(r.currency) + ' · ' + esc(r.medios.map(x => MED[x] || x).join(' + ')) + '</small></button>').join('')
       : '<div class="rx-empty">' + (tes && est === 'PENDIENTE' ? 'No hay recibos pendientes de Tesorería.' : 'No hay recibos para este filtro.') + '</div>';
-    box.querySelectorAll('[data-rx-sel]').forEach(b => b.onclick = () => { S.sel = b.dataset.rxSel; box.querySelectorAll('.rx-row').forEach(x => x.classList.toggle('sel', x === b)); detalle(Rt, S.sel, () => bandeja(L, Rt, scope)); });
+    box.querySelectorAll('[data-rx-sel]').forEach(b => b.onclick = () => { m.querySelector('[data-rx-sobre]')?.remove(); S.sel = b.dataset.rxSel; box.querySelectorAll('.rx-row').forEach(x => x.classList.toggle('sel', x === b)); detalle(Rt, S.sel, () => bandeja(L, Rt, scope)); });
     if (S.sel) detalle(Rt, S.sel, () => bandeja(L, Rt, scope)); else Rt.innerHTML = '<p class="micro">Elegí un recibo para ver el detalle.</p>';
   }
   function vistaDe(r) { return ({ numero: r.numero, status: r.status, version: r.version, branch: r.branch, at: r.submitted_at, data: r.data, total_cents: r.total_cents, currency: r.currency, firmas: r.firmas, resolved_by: r.resolved_by, resolved_as: r.resolved_as, resolved_at: r.resolved_at, signed: r.signed, author: r.author }); }
@@ -519,7 +539,7 @@ export async function vRecibos(m, ctx) {
       if (!S.ops) S.ops = {}; const key = r.id + '|' + r.version + '|' + act; S.ops[key] = S.ops[key] || opId();   // reintento = misma operación
       try {
         const x = await api.recResolve(r.id, r.version, act, why, act === 'APROBAR' ? email : null, S.ops[key]);
-        toast(act === 'APROBAR' ? 'Recibo X ' + x.numero + ' aprobado.' : act === 'DEVOLVER' ? 'Recibo devuelto al autor para corregir.' : 'Recibo rechazado.');
+        if (act !== 'APROBAR') toast(act === 'DEVOLVER' ? 'Recibo devuelto al autor para corregir.' : 'Recibo rechazado.');
         if (act === 'APROBAR') { try { const r2 = await api.recDetail(r.id); r2.resolved_by = r2.resolved_by || x.resolved_by; await asegurarPdf(r2); } catch (e) { toast('Aprobado. No se pudo guardar el PDF definitivo: ' + errMsg(e) + '. Tocá «Generar PDF definitivo».', true); } }
         await recargarCfg(); const p = m.querySelector('[data-rx-pend]'); if (p && rcfg.pending != null) p.textContent = '● ' + rcfg.pending;
         back();

@@ -368,3 +368,11 @@
 .com-app .rx-band.warn{background:#fff6d9;border-color:#e5a400;color:#714a00}.com-app .rx-band.ok{background:#e5f6ef;border-color:#117457;color:#0b5c44;border-style:solid}
 .com-app .rx-band.no{background:#fdecea;border-color:#b42318;color:#8f1d14}.com-app .rx-band.draft{background:#f0f4f6;border-color:#8899a3;color:#43555e}
 .com-app .rx-foot{color:#627580;font-size:11px}
+
+.com-app .rx-sobre{max-width:740px;margin:12px auto 20px;padding:clamp(16px,3vw,28px);background:white;border:2px solid #147854;border-radius:18px;box-shadow:0 5px 18px #102a4312;color:#112b46;overflow-wrap:anywhere;text-align:center}
+.com-app .rx-sobre-ok{display:block;font-size:clamp(23px,4vw,32px);font-weight:850;line-height:1.16;color:#086941}
+.com-app .rx-sobre p{font-size:clamp(18px,3vw,22px);line-height:1.35;margin:14px 0}
+.com-app .rx-sobre p b{display:block;font-weight:900;color:#a62c16}
+.com-app .rx-sobre-datos{display:grid;gap:4px;background:#eff6ff;color:#113669;padding:14px;border-radius:12px;font-size:14px}
+.com-app .rx-sobre-datos strong{font-size:clamp(21px,4vw,28px);line-height:1.2;font-variant-numeric:tabular-nums}
+.com-app .rx-sobre footer{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;margin-top:14px;font-size:14px}

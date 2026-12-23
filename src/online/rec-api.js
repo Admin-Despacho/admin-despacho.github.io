@@ -180,7 +180,7 @@ export const DemoRec = {
     this._recEv(r, r.version, r.status, me.id, { motivo: why, email: r.email, total_cents: r.total_cents, moneda: r.currency, como });
     if (act === 'APROBAR' && r.email && !R.jobs.some(j => j.receipt_id === r.id)) { R.jobs.push({ id: 'rj-' + (R.jobs.length + 1), receipt_id: r.id, recipient: r.email, idempotency_key: r.id + '|APROBADO|' + r.email, status: 'ESPERA_PDF', queued_at: ahora(), sent_at: null, error: null, retry_count: 0 });
       this._recEv(r, r.version, 'CORREO_PENDIENTE_PDF', me.id, { para: r.email }); }
-    this._recNotify(r.author_id, act === 'APROBAR' ? 'Recibo aprobado por ' + (como === 'TESORERIA' ? 'Tesorería' : 'Administración General') : act === 'DEVOLVER' ? 'Recibo devuelto para corregir' : 'Recibo rechazado', 'Recibo X ' + fmtRec(r.number) + (why ? ' · ' + why : '') + ' · ' + me.full_name);
+    if (act !== 'APROBAR') this._recNotify(r.author_id, act === 'DEVOLVER' ? 'Recibo devuelto para corregir' : 'Recibo rechazado', 'Recibo X ' + fmtRec(r.number) + (why ? ' · ' + why : '') + ' · ' + me.full_name);
     (this.db.com.alarms || []).filter(a => a.sheet_key === 'RECIBO' && a.order_ref === 'RECIBO X ' + fmtRec(r.number) && a.status === 'PENDIENTE_ATENCION').forEach(a => { a.status = 'CANCELADA'; a.version++; this._alarmEvent(a, 'CANCELADA', me.id, { motivo: 'RECIBO_' + r.status }); });
     const res = { ok: true, id: r.id, numero: fmtRec(r.number), status: r.status, version: r.version, resolved_at: r.resolved_at, resolved_by: me.full_name, resolved_as: como };
     R.ops.push({ op_id: opId, receipt_id: id, actor: me.id, result: res, at: ahora() }); this._save(); return res; },
