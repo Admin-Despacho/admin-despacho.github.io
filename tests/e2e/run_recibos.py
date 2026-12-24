@@ -121,13 +121,16 @@ async def main():
                     mail_sug == 'martin.gomez@ejemplo.com' and padron == 'martin.gomez@ejemplo.com' and tot == '$ 245.000,75' and letras == 'doscientos cuarenta y cinco mil pesos con 75/100',
                     {'sug': mail_sug, 'padron': padron, 'tot': tot, 'letras': letras})
                 # ===== RX-05 · firmas con aclaración; cambiar un dato firmado las quita; comprobante adjunto =====
+                assert await pg.locator('[data-rx-pdf]:disabled, [data-rx-wa]:disabled').count() == 2
                 assert await pg.input_value('[data-acl="ENTREGA"]') == ''
                 assert await pg.input_value('[data-acl="RECIBE"]') == await pg.input_value('[data-p="recibe"]')
                 await firmar(pg, 'ENTREGA'); await firmar(pg, 'RECIBE')
+                assert await pg.locator('[data-rx-pdf]:disabled, [data-rx-wa]:disabled').count() == 0
                 f1 = await pg.evaluate('()=>[...document.querySelectorAll("[data-rx-sign]")].map(b=>b.innerText)')
                 img1 = await pg.locator('[data-rx-paper] .rx-sig img').count()
                 await escribir(pg, '[data-rx-line="0"] [data-k="importe"]', '150.000,00'); await pg.wait_for_timeout(200)
                 await escribir(pg, '[data-rx-line="0"] [data-k="importe"]', '151.000'); await pg.wait_for_timeout(400)
+                assert await pg.locator('[data-rx-pdf]:disabled, [data-rx-wa]:disabled').count() == 2
                 t1 = await toast(pg); f2 = await pg.evaluate('()=>[...document.querySelectorAll("[data-rx-sign]")].map(b=>b.innerText)'); img2 = await pg.locator('[data-rx-paper] .rx-sig img').count()
                 await escribir(pg, '[data-rx-line="0"] [data-k="importe"]', '150.000'); await firmar(pg, 'ENTREGA'); await firmar(pg, 'RECIBE')
                 await pg.evaluate('()=>{const d=[...document.querySelectorAll(".rx-det")].find(x=>/Comprobantes/.test(x.innerText)); d.open=true}')

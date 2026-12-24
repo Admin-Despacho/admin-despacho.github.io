@@ -241,7 +241,47 @@ export async function reciboPdf(v) {
       doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.text(t, W / 2 + 6, 5.4, { align: 'center' }); } }
   return doc.output('blob');
 }
-const controlesPdf = '<div class="rx-share"><button class="btn primary" type="button" data-rx-pdf>↓ Descargar PDF</button><button class="btn success" type="button" data-rx-wa>Compartir por WhatsApp</button></div>' +
+// El mismo control protege ambas acciones en borradores y en el historial.
+export function faltaParaCompartir(d) {
+  if (!d || !d.entrega || !d.recibe || !Array.isArray(d.lineas)) return 'Faltan datos del recibo.';
+  const error = validarBorrador(d, null)[0];
+  if (error) return error;
+  if (!d.branch || !['CLIENTE','COLABORADOR'].includes(d.tipo) || !['ARS','USD'].includes(d.moneda)) return 'Revisá sucursal, tipo de entrega y moneda.';
+  if (d.lineas.length>20 || d.lineas.some(l=>!MED[l.medio] || centavos(l.importe)>99999999999999)) return 'Revisá los medios de pago y sus importes.';
+  if (comprobantes(d).some(f=>!['FACTURA','NDP'].includes(f.tipo || 'FACTURA'))) return 'Revisá el tipo de comprobante.';
+  for (const rol of ['ENTREGA','RECIBE']) {
+    const f = d.firmas?.[rol];
+    if (!f?.aclaracion?.trim() || !f.png?.split(',')[1]?.trim()) return 'Falta la firma con aclaración de quien '+(rol==='ENTREGA'?'entrega.':'recibe.');
+  }
+  if (d.sig_fp && d.sig_fp !== firmado(d)) return 'Los datos cambiaron. Volvé a firmar.';
+  return '';
+}
+export function faltaEnHistorial(r) {
+  if (!r.signed) return 'Faltan firmas.';
+  const d = r.data;
+  const filas = (d.lineas || []).map(l=>({...l,importe:pesos(l.importe_cents).slice(2)}));
+  if (totalDe(filas)!==r.total_cents) return 'Revisá los importes.';
+  const firmas = Object.fromEntries((r.firmas || []).map(f=>[f.rol,{aclaracion:f.aclaracion,png:'data:image/png;base64,'+(f.png_b64 || '')}]));
+  return faltaParaCompartir({...d,branch:r.branch,email:r.email,lineas:filas,imputaciones:editarImputaciones(d),firmas});
+}
+function habilitarSalidas(panel, validar, pdf, whatsapp) {
+  const botones = [panel.querySelector('[data-rx-pdf]'),panel.querySelector('[data-rx-wa]')];
+  const nota = panel.querySelector('[data-rx-share-note]');
+  const comprobar = () => {
+    const falta = validar();
+    botones.forEach(b=>{ b.disabled=!!falta; });
+    if (falta) nota.textContent='Completá el recibo para descargarlo o compartirlo. '+falta;
+    return !falta;
+  };
+  comprobar();
+  botones.forEach((b,i)=> b.onclick=async()=>{
+    if (!b.isConnected || !comprobar()) return;
+    botones.forEach(x=>{x.disabled=true;});
+    try { await (i ? whatsapp() : pdf()); }
+    finally { if (b.isConnected) comprobar(); }
+  });
+}
+const controlesPdf = '<div class="rx-share"><button class="btn primary" type="button" disabled data-rx-pdf>↓ Descargar PDF</button><button class="btn success" type="button" disabled data-rx-wa>Compartir por WhatsApp</button></div>' +
   '<p class="micro" data-rx-share-note>WhatsApp para uso interno. El PDF indica el estado actual. El cliente recibe por correo únicamente el recibo aprobado.</p>';
 function textoCompartir(v) {
   const estado = v.borrador ? 'BORRADOR · SIN VALIDEZ' : ({
@@ -393,8 +433,12 @@ export async function vRecibos(m, ctx) {
     const preview = () => { const dd = aServidor(d); dd.lineas = dd.lineas.map(l => ({ ...l, importe_cents: Number.isFinite(l.importe_cents) ? l.importe_cents : 0 }));
       Rt.innerHTML = '<div class="sectionhead"><h2>Vista del recibo</h2><span class="pill neutral">Borrador</span></div>' + vistaHtml({ borrador: true, numero: d.numero || null, version: d.version ? d.version + 1 : 1, branch: d.branch, data: dd, total_cents: total(), currency: d.moneda, firmas: Object.entries(d.firmas).map(([rol, f]) => ({ rol, aclaracion: f.aclaracion, png_b64: f.png.split(',')[1] })) }) +
         controlesPdf;
-      Rt.querySelector('[data-rx-wa]').onclick = () => compartir(vistaBorrador(), Rt);
-      Rt.querySelector('[data-rx-pdf]').onclick = async ev => { const b = ev.target; b.disabled = true; try { const v = vistaBorrador(); descargar(await reciboPdf(v), nombrePdf(v)); } catch (e) { toast(errMsg(e), true); } finally { b.disabled = false; } }; };
+      habilitarSalidas(Rt, () => faltaParaCompartir(d), async () => {
+        const v=vistaBorrador(), boton=Rt.querySelector('[data-rx-pdf]');
+        try { const blob=await reciboPdf(v); if (boton.isConnected && !faltaParaCompartir(d)) descargar(blob,nombrePdf(v)); }
+        catch(e) { toast(errMsg(e),true); }
+      }, () => compartir(vistaBorrador(), Rt));
+    };
     const vistaBorrador = () => { const dd = aServidor(d); dd.lineas = dd.lineas.map(l => ({ ...l, importe_cents: Number.isFinite(l.importe_cents) ? l.importe_cents : 0 }));
       return { borrador: true, numero: d.numero || null, version: d.version ? d.version + 1 : 1, branch: d.branch, data: dd, total_cents: total(), currency: d.moneda, firmas: Object.entries(d.firmas).map(([rol, f]) => ({ rol, aclaracion: f.aclaracion, png_b64: f.png.split(',')[1] })) }; };
     let guard = null; const guardar = () => { clearTimeout(guard); guard = setTimeout(() => drafts.put(d), 250); };
@@ -532,7 +576,9 @@ export async function vRecibos(m, ctx) {
       '<details class="rx-det"><summary>Historial del recibo (' + evs.length + ')</summary><ol class="rx-ev">' + evs.map(e => '<li><b>' + esc(e.kind.replace(/_/g, ' ').toLowerCase()) + '</b> · ' + esc(arFechaHora(e.at)) + (e.by ? ' · ' + esc(e.by) : '') + (e.version ? ' · v' + e.version : '') +
         (e.detail && e.detail.motivo ? ' · «' + esc(e.detail.motivo) + '»' : '') + (e.detail && e.detail.para ? ' · ' + esc(e.detail.para) : '') + '</li>').join('') + '</ol></details>';
     Rt.querySelectorAll('[data-rx-ver]').forEach(b => b.onclick = async () => { try { const u = await api.recFileUrl(b.dataset.rxVer); const w = window.open('', '_blank'); if (w) { w.opener = null; w.location = u; } } catch (e) { toast(errMsg(e), true); } });
-    Rt.querySelector('[data-rx-pdf]').onclick = async ev => { const b = ev.target; b.disabled = true; try { descargar(await pdfDe(r), nombrePdf(vistaDe(r))); } catch (e) { toast(errMsg(e), true); } finally { b.disabled = false; } };
+    habilitarSalidas(Rt, () => faltaEnHistorial(r), async () => {
+      try { descargar(await pdfDe(r),nombrePdf(vistaDe(r))); } catch(e) { toast(errMsg(e),true); }
+    }, () => compartir(r,Rt));
     const pedir=Rt.querySelector('[data-pedir-dev]');
     if (pedir) pedir.onclick=async()=>{
       const motivo=Rt.querySelector('[data-pedir-motivo]').value.trim();
@@ -543,7 +589,7 @@ export async function vRecibos(m, ctx) {
         if (Rt.isConnected && S.sel===id) await detalle(Rt,id,back);
       } catch(e) { pedir.disabled=false; toast(errMsg(e),true); }
     };
-    const wa = Rt.querySelector('[data-rx-wa]'); if (wa) wa.onclick = () => compartir(r, Rt);
+
     const gp = Rt.querySelector('[data-rx-genpdf]'); if (gp) gp.onclick = async () => { gp.disabled = true; try { await asegurarPdf(r); toast('PDF definitivo registrado.'); detalle(Rt, id, back); } catch (e) { toast(errMsg(e), true); gp.disabled = false; } };
     Rt.querySelectorAll('[data-rx-retry]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api.recMailRetry(b.dataset.rxRetry); toast('Envío reprogramado: sale en el próximo ciclo de correo.'); detalle(Rt, id, back); } catch (e) { toast(errMsg(e), true); b.disabled = false; } });
     const fx = Rt.querySelector('[data-rx-fix]'); if (fx) fx.onclick = async () => {
