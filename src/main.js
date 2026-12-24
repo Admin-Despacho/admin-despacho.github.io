@@ -483,7 +483,25 @@ const isChunkFail = e => /dynamically imported module|Importing a module script 
 // V4.24.1 · ESTADO DE ARRANQUE explícito (window.OKD_BOOT): CARGANDO → OK | LOGIN (exitosos) · PIN (espera legítima) · ERROR_RECUPERABLE · ERROR.
 // Solo OK y LOGIN marcan OKD_BOOTED: un route() que FALLA nunca se toma como arranque exitoso.
 const bootState = st => { window.OKD_BOOT = st; if (st === 'OK' || st === 'LOGIN') { window.OKD_BOOTED = true; try { sessionStorage.removeItem('okd_boot_retry_at'); } catch (e) { } } };
-window.addEventListener('unhandledrejection', ev => { if (isChunkFail(ev.reason) && window.OKD_RECOVER) { bootState('ERROR_RECUPERABLE'); window.OKD_RECOVER('módulo de otra versión'); } });
+window.addEventListener('unhandledrejection', ev => {
+  if (!isChunkFail(ev.reason)) return;
+  if (!window.OKD_BOOTED) {
+    if (window.OKD_RECOVER) {
+      bootState('ERROR_RECUPERABLE');
+      window.OKD_RECOVER('módulo de otra versión');
+    }
+    return;
+  }
+  // No reiniciar una sesión en uso por el fallo de un módulo diferido.
+  if (document.getElementById('okdModuleNotice')) return;
+  const aviso = document.createElement('div');
+  aviso.id = 'okdModuleNotice';
+  aviso.setAttribute('role', 'status');
+  aviso.style.cssText = 'position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:min(92vw,430px);box-sizing:border-box;background:#092e3a;color:white;padding:14px;border-radius:12px;z-index:99998;font:15px/1.4 system-ui';
+  aviso.textContent = 'No se pudo cargar esta sección. Guardá tu trabajo antes de actualizar la pantalla.';
+  document.body.appendChild(aviso);
+  setTimeout(() => aviso.remove(), 9000);
+});
 // 10/12/2026 · etapa en curso del inicio (evidencia: el aviso de los 20 s dice DÓNDE se demora) y tiempos por etapa en window.OKD_BOOT_TIMES
 function bootStage(st) { const now = Math.round(performance.now()); window.OKD_BOOT_STAGE = st; (window.OKD_BOOT_TIMES = window.OKD_BOOT_TIMES || []).push([st, now]); }
 // Inicio vigilado: al abrir la app y también después de INGRESAR (antes, con el login a la vista el inicio ya contaba como terminado y la carga
@@ -498,18 +516,9 @@ function arrancar(trasLogin) {
 bootStage('programa descargado');
 arrancar(false);
 // PWA: solo en el build publicado.
-// Si entra un service worker nuevo, recargamos UNA vez para no mezclar chunks de dos versiones.
+// La actualización se instala en segundo plano. El documento abierto conserva
+// su versión hasta la próxima navegación o recarga voluntaria.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  let reloadingForUpdate = false;
-  // V4.24.1 · una sola recarga por versión nueva, POSTERGADA mientras hay trabajo en curso (PIN a la vista, entrega abierta, firma, sincronización)
-  const busy = () => !!document.getElementById('pinGate') || !!document.querySelector('.drv-form:not([hidden]), .drv-sign-modal') || !!window.OKD_SYNCING
-    || !!document.querySelector('[data-okd-unsaved="1"]');   // Autorizaciones comerciales: formulario con datos escritos y sin enviar (solicitud, alarma)
-  const reloadWhenIdle = () => { if (busy()) { setTimeout(reloadWhenIdle, 3000); return; } location.reload(); };
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloadingForUpdate) return;
-    reloadingForUpdate = true;
-    reloadWhenIdle();
-  });
   navigator.serviceWorker.register('/sw.js').then(reg => {
     reg.update().catch(() => {});
     // También busca versión nueva al volver a la pestaña, sin molestar al usuario.

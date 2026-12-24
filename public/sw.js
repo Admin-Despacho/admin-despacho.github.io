@@ -3,7 +3,7 @@
 // - V4.24.1: NO borra el shell anterior al activarse: lo conserva 7 días (una página vieja todavía abierta puede cargar sus módulos).
 // - V4.24.1: la PÁGINA se pide siempre revalidada (nunca un index.html viejo con archivos nuevos o al revés); sin conexión, la copia guardada.
 // - V4.24.1: si un archivo propio da 404/5xx o falla la red, se busca en las cachés (incluida la de la versión anterior).
-// - V4.24.1: nunca fuerza la navegación de una pantalla abierta (cada página se recarga una vez con su propio controllerchange).
+// - Las pantallas abiertas conservan sus datos hasta la próxima navegación.
 // - Nunca toca IndexedDB ni localStorage. Nunca cachea API/Supabase ni otros orígenes.
 const PRECACHE = /*__OKD_PRECACHE__*/[];
 const CACHE = 'okd-shell-__OKD_SW_VERSION__';
@@ -18,9 +18,7 @@ async function retireOldShells() {   // conserva los shells anteriores KEEP_DAYS
   }
   await meta.put('/__retired__', new Response(JSON.stringify(next), { headers: { 'Content-Type': 'application/json' } }));
 }
-// V4.24.1 (final): SIN rescate desde el service worker. Una página que no responde NO está necesariamente bloqueada (las versiones viejas no
-// conocen ningún protocolo) y forzar su navegación podía superponerse con su propia recarga. Cada página se recarga UNA vez con su propio
-// controllerchange (las viejas, como siempre; las V4.24.1, esperando que no haya PIN, entrega, firma ni sincronización en curso).
+// Activar la nueva caché no debe reiniciar las pantallas en uso.
 // Los shells anteriores se retiran SOLO al activarse una versión nueva y recién después de KEEP_DAYS días: la versión que estaba en uso
 // queda fechada en ese momento y se conserva, así una página que todavía la usa puede seguir cargando sus archivos.
 self.addEventListener('activate', e => { e.waitUntil(retireOldShells().catch(() => null).then(() => self.clients.claim())); });
