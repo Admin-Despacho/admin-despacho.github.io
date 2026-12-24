@@ -398,3 +398,24 @@
 .com-app .az-exc-foot{text-align:center;margin-top:10px}
 .com-app .az-exc-tl,.com-app .az-exc-kpi{margin-top:14px;border-top:1px solid #edf2f4;padding-top:8px}.com-app .az-exc-tl summary,.com-app .az-exc-kpi summary{cursor:pointer;font-weight:800;min-height:36px}
 .com-app .az-exc-view>.btn{margin-top:14px;display:block;text-align:center}
+
+/* Acceso a nueva solicitud o recibo. Los diálogos quedan por encima. */
+@media screen {
+  .com-app #comPlus {
+    position:fixed;
+    right:calc(16px + env(safe-area-inset-right, 0px));
+    bottom:calc(16px + env(safe-area-inset-bottom, 0px));
+    z-index:20;
+    display:grid;place-items:center;
+    width:56px;height:56px;padding:0;border-radius:50%;
+    font:600 34px/1 system-ui,sans-serif;
+    background:#05ccda;color:#062530;
+    box-shadow:0 4px 14px #092e3a42;
+  }
+  .com-app #comNav:has(#comPlus) ~ #comMain {
+    padding-bottom:calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+  .com-app #comNav:has(#comPlus) ~ #comToast {
+    bottom:calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+}
