@@ -376,3 +376,25 @@
 .com-app .rx-sobre-datos{display:grid;gap:4px;background:#eff6ff;color:#113669;padding:14px;border-radius:12px;font-size:14px}
 .com-app .rx-sobre-datos strong{font-size:clamp(21px,4vw,28px);line-height:1.2;font-variant-numeric:tabular-nums}
 .com-app .rx-sobre footer{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;margin-top:14px;font-size:14px}
+/* ===== 23/12/2026 · AUTORIZACIÓN EXCEPCIONAL DE GERENCIA (WhatsApp) · mínimo: un botón, el estado y la vista de Gerencia ===== */
+.com-app .az-exc{margin-top:12px}.com-app .az-resol.neutral{color:#33454f}
+.com-app .az-excbox{margin-top:12px}.com-app .az-excbox .micro{margin:6px 0 0}
+.com-app .az-wa{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#128c4a;color:#fff;border:0;font-weight:800;min-height:48px;padding:10px 16px;border-radius:12px;text-decoration:none;max-width:100%}
+.com-app .az-wa:hover{filter:brightness(.95)}.com-app .az-wa:disabled{opacity:.6}.com-app .az-wa:focus-visible{outline:3px solid #0b3d91;outline-offset:2px}
+.com-app .az-wa-sm{min-height:40px;padding:6px 12px;margin:6px 0}
+.com-app .az-excmsg:empty{display:none}.com-app .az-excmsg{margin-top:8px;overflow-wrap:anywhere}
+.com-app .az-exc-view{max-width:560px;margin:0 auto;padding:4px 0 24px}
+.com-app .az-exc-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 4px 18px #0c374608}
+.com-app .az-exc-card h2{margin:6px 0 4px;font-size:21px;overflow-wrap:anywhere}
+.com-app .az-exc-amount{font-size:30px;font-weight:850;letter-spacing:-.6px;margin:2px 0 10px}
+.com-app .az-exc-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid #edf2f4;font-size:14px}
+.com-app .az-exc-line span{color:var(--mut);flex:none}.com-app .az-exc-line b{text-align:right;overflow-wrap:anywhere}
+.com-app .az-exc-card .az-resol{margin:14px 0 0}.com-app .az-exc-why{font-size:15px;font-weight:700}
+.com-app .az-exc-note{display:block;margin:14px 0 6px;font-size:13px;font-weight:700}.com-app .az-exc-note textarea{width:100%;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:5px}
+.com-app .az-exc-ok,.com-app .az-exc-no{display:block;width:100%;min-height:58px;font-size:17px;font-weight:850;border-radius:14px;margin-top:10px;touch-action:manipulation}
+.com-app .az-exc-ok{background:#067750;color:#fff;border:0}.com-app .az-exc-no{background:#fff;color:#a32828;border:2px solid #e7b9b9}
+.com-app .az-exc-ok:disabled,.com-app .az-exc-no:disabled{opacity:.55}.com-app [data-busy]{position:relative}.com-app [data-busy]::after{content:" …"}
+.com-app .az-exc-err{margin-top:10px;padding:10px 12px;border-radius:10px;background:#fde8eb;color:#8e0f25;font-weight:700}
+.com-app .az-exc-foot{text-align:center;margin-top:10px}
+.com-app .az-exc-tl,.com-app .az-exc-kpi{margin-top:14px;border-top:1px solid #edf2f4;padding-top:8px}.com-app .az-exc-tl summary,.com-app .az-exc-kpi summary{cursor:pointer;font-weight:800;min-height:36px}
+.com-app .az-exc-view>.btn{margin-top:14px;display:block;text-align:center}

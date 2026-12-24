@@ -30,11 +30,13 @@ export const STATE = {
   // 15/12 · revisión comercial previa a Administración
   REVISION: { cls: 'pending', label: 'Pendiente de revisión comercial', icon: '◷' },
   DEVUELTA_REVISION: { cls: 'returned', label: 'Modificaciones solicitadas', icon: '↩' },
-  PENDIENTE_REVISADA: { cls: 'pending', label: 'Revisada · pendiente de Administración', icon: '◷' }
+  PENDIENTE_REVISADA: { cls: 'pending', label: 'Revisada · pendiente de Administración', icon: '◷' },
+  APROBADA_EXCEPCION: { cls: 'approved', label: 'Aprobada por excepción de Gerencia', icon: '✓' }   // 23/12: excepción de Gerencia
 };
 const stOf = s => STATE[s] || { cls: 'neutral', label: String(s || '—'), icon: '•' };
 // estado a mostrar: con la revisión comercial, «pendiente» distingue si ya pasó por la revisión (aprobada por el revisor)
-export const stateKey = r => !r || typeof r !== 'object' ? r : r.status === 'PENDIENTE' && r.review && r.review.state === 'APROBADA' ? 'PENDIENTE_REVISADA' : r.status;
+export const stateKey = r => !r || typeof r !== 'object' ? r : r.status === 'PENDIENTE' && r.review && r.review.state === 'APROBADA' ? 'PENDIENTE_REVISADA'
+  : r.status === 'APROBADA' && r.decided_as === 'GERENCIA_EXCEPCION' ? 'APROBADA_EXCEPCION' : r.status;
 export const pill = v => { const s = stateKey(v), x = stOf(s); return '<span class="pill ' + x.cls + '" data-estado="' + esc(s) + '"><i class="az-ico" aria-hidden="true">' + x.icon + '</i>' + esc(x.label) + '</span>'; };
 
 export const EV = { ENVIADA: 'Solicitud enviada a Administración', PENDIENTE: 'Pendiente de aprobación', APROBADA: 'Solicitud aprobada', APROBADA_CON_MODIFICACIONES: 'Aprobada con modificaciones',
@@ -44,19 +46,20 @@ export const EV = { ENVIADA: 'Solicitud enviada a Administración', PENDIENTE: '
   REVISION_OMITIDA: 'Revisión comercial omitida · pasa a Administración', REVISION_NO_APLICA: 'Sin revisión comercial · pasa directo a Administración', REVISION_REASIGNADA: 'Revisión comercial reasignada',
   REVISION_CORREGIDA: 'Comercial corrigió la solicitud', REVISION_DEVUELTA_CONVERTIDA: 'Devolución pasada al circuito anterior', ASIGNADA_POR_HORARIO: "Asignada al reemplazo por horario", DEVUELTA_AL_TITULAR: "Volvió al titular al ingresar",
   CUOTA_PRORROGA: 'Cuota · prórroga informada por el comercial', CUOTA_COBRADA: 'Cuota cobrada · recibo cargado', CUOTA_PAGO_PARCIAL: 'Cuota · pago parcial con recibo',
-  CUOTA_ATRASADA: 'Cuota sin cobrar · aviso por correo a Administración' };   // 16/12: cuotas a cobrar
+  CUOTA_ATRASADA: 'Cuota sin cobrar · aviso por correo a Administración',
+  EXCEPCION_SOLICITADA: 'Excepción solicitada a Gerencia', APROBADA_EXCEPCION_GERENCIA: 'Aprobada por excepción de Gerencia', EXCEPCION_RECHAZADA_GERENCIA: 'Excepción rechazada por Gerencia' };   // 23/12   // 16/12: cuotas a cobrar
 // con la revisión comercial, «Solicitud enviada» ya no va directo a Administración
 const evLabel = (r, k) => k === 'ENVIADA' && r && r.review && !/^NO_APLICA/.test(r.review.state || '') ? 'Solicitud enviada a revisión comercial' : (EV[k] || k);
 const RESOLVING = ['APROBADA', 'APROBADA_CON_MODIFICACIONES', 'RECHAZADA', 'DEVUELTA_CON_MODIFICACIONES', 'RETIRADA_POR_COMERCIAL', 'REVISION_RECHAZADA', 'REVISION_DEVUELTA'];
 const EV_TONE = { APROBADA: 'ok', APROBADA_CON_MODIFICACIONES: 'changed', RECHAZADA: 'no', DEVUELTA_CON_MODIFICACIONES: 'returned', RETIRADA_POR_COMERCIAL: 'neutral',
-  REVISION_APROBADA: 'ok', REVISION_RECHAZADA: 'no', REVISION_DEVUELTA: 'returned' };
+  REVISION_APROBADA: 'ok', REVISION_RECHAZADA: 'no', REVISION_DEVUELTA: 'returned', EXCEPCION_SOLICITADA: 'returned', APROBADA_EXCEPCION_GERENCIA: 'ok', EXCEPCION_RECHAZADA_GERENCIA: 'no' };
 const EV_ICON = { ok: '✓', changed: '✓', no: '✕', returned: '↩', neutral: '⊘', done: '✓', current: '◉', future: '○' };
 
 // «Nombre — Rol» tal como lo registra el servidor (_com_label). Sin rol registrado se usa el PAPEL que exige la acción (nunca un nombre inventado).
 export const person = s => { const [n, ...r] = String(s || '').split(' — '); return { name: n.trim() || null, role: r.join(' — ').trim() || null }; };
 const FUNC_ROLE = { ENVIADA: 'Comercial', CAMBIOS_ACEPTADOS_REENVIADA: 'Comercial', RETIRADA_POR_COMERCIAL: 'Comercial', APROBADA: 'Responsable de aprobación',
   APROBADA_CON_MODIFICACIONES: 'Responsable de aprobación', RECHAZADA: 'Responsable de aprobación', DEVUELTA_CON_MODIFICACIONES: 'Responsable de aprobación', PENDIENTE: 'Responsable de aprobación asignado',
-  REVISION_APROBADA: 'Revisión comercial', REVISION_DEVUELTA: 'Revisión comercial', REVISION_RECHAZADA: 'Revisión comercial', REVISION_REENVIADA: 'Comercial', REVISION_INTERVENIDA: 'Administración' };
+  REVISION_APROBADA: 'Revisión comercial', REVISION_DEVUELTA: 'Revisión comercial', REVISION_RECHAZADA: 'Revisión comercial', REVISION_REENVIADA: 'Comercial', REVISION_INTERVENIDA: 'Administración', EXCEPCION_SOLICITADA: 'Comercial', APROBADA_EXCEPCION_GERENCIA: 'Gerencia', EXCEPCION_RECHAZADA_GERENCIA: 'Gerencia' };
 
 // ---------- tiempos de espera (datos REALES de la línea de tiempo) ----------
 // instante del ÚLTIMO ingreso a «pendiente de aprobación» (no se reinicia al recargar, navegar, cambiar de dispositivo ni de sesión)
@@ -166,8 +169,9 @@ export function statusBlock(r) {
     APROBADA_MOD: ['Aprobada con modificaciones', 'Se autorizaron condiciones DISTINTAS a las solicitadas. Revisá las condiciones autorizadas.'],
     RECHAZADA: ['Solicitud rechazada', 'La operación solicitada NO está autorizada.'],
     DEVUELTA: ['Devuelta a Comercial', 'NO es una aprobación: Comercial debe revisar la propuesta y reenviar o retirar.'],
-    CANCELADA: ['Retirada por Comercial', 'La solicitud fue retirada y no está autorizada.']
-  }[r.status] || [x.label, ''];
+    CANCELADA: ['Retirada por Comercial', 'La solicitud fue retirada y no está autorizada.'],
+    APROBADA_EXCEPCION: ['Aprobada por excepción de Gerencia', 'Gerencia autorizó la operación después de la resolución de Administración (que se conserva en la trazabilidad).']
+  }[stateKey(r) === 'APROBADA_EXCEPCION' ? 'APROBADA_EXCEPCION' : r.status] || [x.label, ''];
   const info = enRev ? [
     ['Autorización', requestNumber(r)], ['Estado actual', esc(x.label)], ['Revisión comercial', esc(person(rev && rev.by).name || '—') + '<em>Revisión comercial</em>'],
     ['Enviada', fechaHora(r.created_at)], ['Último cambio de estado', last ? fechaHora(last.at) : '—'],
@@ -237,7 +241,7 @@ export function timeline(r, opts = {}) {
   const items = tl.map((e, i) => {
     const isLast = i === tl.length - 1, tone = EV_TONE[e.kind] || (pending && isLast ? 'current' : 'done');
     const actor = e.kind === 'PENDIENTE' ? person(e.assigned) : e.kind === 'REVISION_PENDIENTE' && r.review ? person(r.review.by) : person(e.by), role = e.kind === 'REVISION_PENDIENTE' ? 'Revisión comercial' : actor.role || FUNC_ROLE[e.kind] || null;
-    const sup = e.assigned && e.by && !String(e.by).startsWith(String(e.assigned).split(' — ')[0]) && /APROBADA|RECHAZADA|DEVUELTA/.test(e.kind) ? '<small>Solicitud asignada a ' + esc(e.assigned) + '</small>' : '';
+    const sup = e.assigned && e.by && !String(e.by).startsWith(String(e.assigned).split(' — ')[0]) && /APROBADA|RECHAZADA|DEVUELTA/.test(e.kind) && !/GERENCIA/.test(e.kind) ? '<small>Solicitud asignada a ' + esc(e.assigned) + '</small>' : '';
     return '<li class="az-ev ' + tone + '" data-ev="' + esc(e.kind) + '"><span class="az-evdot" aria-hidden="true">' + EV_ICON[tone] + '</span><div class="az-evbody"><strong>' + esc(evLabel(r, e.kind)) + '</strong>' +
       '<div class="az-evmeta"><span>' + fecha(e.at) + '</span><span>' + hora(e.at) + '</span><span>' + (e.kind === 'PENDIENTE' ? 'Responsable asignado: ' : e.kind === 'REVISION_PENDIENTE' ? 'Revisa: ' : '') + '<b>' + esc(actor.name || '—') + '</b>' + (role ? ' · ' + esc(role) : '') + '</span></div>' + sup +
       (e.reason ? '<p class="az-evnote">' + esc(e.reason) + '</p>' : '') +
@@ -286,8 +290,9 @@ export function detailView(r, opts = {}) {
     (opts.notes && r.notes ? field('Observaciones de Comercial', esc(r.notes), true) : '') + '</div>' +
     (r.status === 'DEVUELTA' ? '<div class="note warn az-note">La devolución propone <b>' + moneyAR(t.amount) + '</b> · ' + termsTxt(r.kind, t) + '. <b>NO es una aprobación.</b> Comercial debe revisar y reenviar.</div>' : '') +
     cal + (opts.kpiHtml || '') + (opts.finance || '') +
-    (!['PENDIENTE', 'REVISION'].includes(r.status) && reasonShown ? '<div class="az-section">' + (/^REVISION_/.test(decEv.kind) ? 'Revisión comercial' : 'Resolución administrativa') + '</div><div class="az-resol ' + stOf(r.status).cls + '"><b>' +
-      (r.status === 'DEVUELTA_REVISION' ? 'Modificaciones solicitadas' : r.status === 'RECHAZADA' ? 'Motivo del rechazo' : r.status === 'DEVUELTA' ? 'Motivo de la devolución' : 'Observación de la resolución') + '</b><p>' + esc(decEv.reason) + '</p></div>' : '') +
+    (!['PENDIENTE', 'REVISION'].includes(r.status) && reasonShown ? '<div class="az-section">' + (/^REVISION_/.test(decEv.kind) ? 'Revisión comercial' : 'Resolución administrativa') + '</div><div class="az-resol ' + stOf(r.exception ? r.exception.origin_status : r.status).cls + '"><b>' +
+      (r.status === 'DEVUELTA_REVISION' ? 'Modificaciones solicitadas' : (r.exception ? r.exception.origin_status : r.status) === 'RECHAZADA' ? 'Motivo del rechazo' + (r.exception && r.status !== 'RECHAZADA' ? ' (resolución original de Administración)' : '') : (r.exception ? r.exception.origin_status : r.status) === 'DEVUELTA' ? 'Motivo de la devolución' + (r.exception && r.status !== 'DEVUELTA' ? ' (resolución original de Administración)' : '') : 'Observación de la resolución') + '</b><p>' + esc(decEv.reason) + '</p></div>' : '') +
+    excBlock(r) +   // 23/12: excepción de Gerencia (si la hay)
     '<h3 class="az-section az-tltitle">Trazabilidad de la autorización</h3>' + timeline(r, opts) +
     '<p class="az-foot">' + (['PENDIENTE', 'REVISION', 'DEVUELTA_REVISION'].includes(r.status) ? 'No tomar la solicitud pendiente como autorización de despacho. Aplicar las reglas operativas vigentes.' : 'Consultá las condiciones y la resolución registradas antes de continuar.') + '</p>' +
     (opts.actions || '') + '</div>';
@@ -334,4 +339,19 @@ export function requestNumber(r) {
 function fxDetail(r,amount) {
   if (r.kind !== 'FINANCIACION' || !r.usd_ars || !Number(amount)) return '';
   return '<small style="display:block;color:var(--teal);font-size:14px;font-weight:800">' + usdLabel(amount,r.usd_ars) + '</small>';
+}
+
+// ---------- estado de la excepción dentro del detalle existente (Comercial, Administración, Despacho) ----------
+// 23/12 · estado de la excepción de Gerencia (aprobada, rechazada, pendiente o sin efecto)
+export function excBlock(r) {
+  const ORIGEN = { RECHAZADA: 'Rechazada', DEVUELTA: 'Devuelta a Comercial' };
+  const x = r && r.exception; if (!x) return '';
+  const quien = (s, at) => esc(person(s).name || '—') + ' · ' + fechaHora(at);
+  if (x.status === 'APROBADA') return '<div class="az-resol approved az-exc" data-exc-estado="APROBADA"><b>✓ APROBADA POR EXCEPCIÓN DE GERENCIA</b><p>' + quien(x.resolved_by, x.resolved_at) + '</p>' + (x.note ? '<p>' + esc(x.note) + '</p>' : '') +
+    '<p class="micro">La resolución original de Administración (' + esc((ORIGEN[x.origin_status] || '').toLowerCase()) + ') se conserva en la trazabilidad.</p></div>';
+  if (x.status === 'RECHAZADA') return '<div class="az-resol rejected az-exc" data-exc-estado="RECHAZADA"><b>✕ EXCEPCIÓN RECHAZADA POR GERENCIA</b><p>' + quien(x.resolved_by, x.resolved_at) + '</p>' + (x.note ? '<p>' + esc(x.note) + '</p>' : '') +
+    '<p class="micro">La operación sigue sin autorización.</p></div>';
+  if (x.vigente) return '<div class="az-resol returned az-exc" data-exc-estado="PENDIENTE"><b>◷ Excepción pendiente de Gerencia</b><p>Pedida por ' + quien(x.requested_by, x.requested_at) + ' · por WhatsApp.</p>' +
+    '<p class="micro">Mientras Gerencia no resuelva, la operación <b>NO está autorizada</b> y no se puede despachar por haber pedido la excepción.</p></div>';
+  return '<div class="az-resol neutral az-exc" data-exc-estado="SIN_EFECTO"><b>Excepción sin efecto</b><p class="micro">Se pidió para una versión anterior de la solicitud (después se corrigió, reenvió o retiró).</p></div>';
 }

@@ -237,9 +237,12 @@ async function openRoute() {
   if (!r.ok(ME)) { show403(); return; }
   await r.open(ME);
 }
-window.addEventListener('hashchange', () => (location.hash.startsWith('#/nueva-contrasena') ? route() : openRoute()));
+const EXC_LINK = /^#\/autorizaciones\?(.*&)?excepcion=[0-9a-f-]{36}/i;   // 23/12: enlace de excepción de Gerencia
+window.addEventListener('hashchange', () => (EXC_LINK.test(location.hash) ? location.reload() : location.hash.startsWith('#/nueva-contrasena') ? route() : openRoute()));
 // Sesión realmente vencida (no se pudo renovar): vuelve al acceso con aviso
-window.addEventListener('okd-session-expired', async () => { window.dispatchEvent(new Event('okd-com-cleanup')); await api.signOut().catch(() => null); history.replaceState(null, '', location.pathname); showLogin('Tu sesión venció. Ingresá de nuevo.'); });
+// 23/12: el enlace de una excepción de Gerencia se recuerda para volver a él después de ingresar de nuevo
+const keepExcLink = () => { try { if (/[?&]excepcion=/.test(location.hash)) sessionStorage.setItem('okd_return_hash', location.hash); } catch (e) { } };
+window.addEventListener('okd-session-expired', async () => { keepExcLink(); window.dispatchEvent(new Event('okd-com-cleanup')); await api.signOut().catch(() => null); history.replaceState(null, '', location.pathname); showLogin('Tu sesión venció. Ingresá de nuevo.'); });
 async function moduleButtons(me, top) {
   const { navHtml } = await adminUi();
   const host = top.parentElement; if (!host || host.querySelector('#adNav')) return;
@@ -300,7 +303,8 @@ async function route() {
   }
   bootStage('recuperación de sesión');
   const session = await api.getSession();
-  if (!session) { showLogin(); return; }
+  if (!session) { keepExcLink(); showLogin(); return; }
+  try { const rh = sessionStorage.getItem('okd_return_hash'); if (rh) { sessionStorage.removeItem('okd_return_hash'); if (!location.hash || location.hash === '#/dashboard') history.replaceState(null, '', location.pathname + rh); } } catch (e) { }
   let me;
   bootStage('perfil y permisos');
   try { me = await api.me(); }
@@ -346,6 +350,14 @@ async function route() {
   }
   ME = me; window.OKD_ME = { id: me.id, full_name: me.full_name || '', allDrafts: hasPerm(me, 'routes.manage_all_drafts') };   // full_name: registro de la refacturación informada (15/12)
   wireSwitcher(() => ME); watchRevocation(api, () => ME, v => { ME = v; });   // permisos cambiados con la sesión abierta
+  // 23/12 · enlace de excepción de Gerencia: SOLO la autorización excepcional (sin el resto de la app: ni menú ni módulos).
+  // Gerencia ve la solicitud y resuelve; cualquier otra persona ve «Acceso restringido» (el servidor no le entrega datos).
+  if (EXC_LINK.test(location.hash)) {
+    show('#noPanel'); const chip = $('#np-who'); if (chip) { chip.innerHTML = esc(me.full_name) + ' · <b>' + esc(ROLE_LABEL[me.role] || me.role) + '</b>'; chip.onclick = () => openAccount(api, me, logout); }
+    const lo = $('#np-logout'); if (lo) lo.onclick = logout;
+    const { mountExcepcion, excParam } = await import('./online/com-exc.js');
+    await mountExcepcion(api, me, excParam()); return;
+  }
   // Permisos cambiados con la sesión abierta, SIN perder lo escrito:
   //  · Vehículos: se redibuja conservando pestaña, formulario abierto y lo escrito (window.__okdKeepState); lo revocado queda deshabilitado.
   //  · Otras pantallas: no se reconstruyen solas; aviso con ACTUALIZAR PANTALLA (el servidor rechaza igual lo no autorizado).

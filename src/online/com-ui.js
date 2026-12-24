@@ -2,6 +2,7 @@ import { usdLabel, parseRate } from './com-usd.js';
 import { vCuotas, vPagos } from './com-cuotas.js';   // 16/12: cuotas a cobrar + comportamiento de pago
 import { vRecibos, menuMas, recAdminHtml, wireRecAdmin } from './rec-ui.js';   // 23/12: recibos digitales (interruptor rec_settings.enabled)
 import { hasPerm } from '../../supabase/functions/_shared/rules.js';
+import { excButtonHtml, wireExcButton, excParam, renderExcepcion } from './com-exc.js';   // 23/12: excepción de Gerencia por WhatsApp
 // AUTORIZACIONES COMERCIALES · pantallas con el DISEÑO APROBADO (HTML de referencia). Liviano para celular: sin librerías,
 // búsqueda en el servidor, sin descargar el padrón ni archivos financieros. El servidor valida TODO (permisos, términos, decisiones).
 import '../styles/com.css';
@@ -344,6 +345,8 @@ async function mount(api, me, host) {
     if (st.locked) return; // sesión revocada: la navegación no puede restaurar información
     const m = $('#comMain');
     try {
+      const excId = excParam();   // 23/12: enlace de excepción de Gerencia (para cualquier otra persona: acceso restringido, sin datos)
+      if (excId) return await renderExcepcion(api, me, excId, m);
       const alarmaSol = new URLSearchParams(location.hash.split('?')[1] || '').get('alarma_sol');   // autorización abierta DESDE una alarma
       if (alarmaSol && /^[A-Za-z0-9-]{3,64}$/.test(alarmaSol)) return await vAlarmaSol(m, alarmaSol);
       if (st.tab === 'comercial') return await vComercial(m);
@@ -369,13 +372,14 @@ async function mount(api, me, host) {
   function recentHtml(mine) {
     const r = st.sel && mine.find(x => x.id === st.sel);
     return '<div class="requests">' + requestList(mine, st.sel) + '</div>' +
-      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, urgent: true, sync: syncText(), actions: r.status === 'DEVUELTA_REVISION' ? correctionHtml(r) : r.status === 'DEVUELTA' ? approvalNotice + '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' : '' }) + '</div>' : '');
+      (r ? '<div style="margin-top:14px">' + details(r, { notes: true, urgent: true, sync: syncText(), actions: r.status === 'DEVUELTA_REVISION' ? correctionHtml(r) : r.status === 'DEVUELTA' ? approvalNotice + '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><input class="input" id="rComment" placeholder="Comentario (opcional)" maxlength="300"><button class="btn primary" type="button" id="rAccept">Aceptar cambios y reenviar a Gerencia</button><button class="btn outline" type="button" id="rWithdraw">Retirar solicitud</button></div>' + excButtonHtml(r) : excButtonHtml(r) }) + '</div>' : '');
   }
   function wireRecent(mine) {
     st.mineSig = signature(mine); st.mine = mine;
     const box = $('#cRecent'); if (!box) return;
     box.querySelectorAll('[data-select]').forEach(b => b.onclick = () => { st.sel = b.dataset.select; box.innerHTML = recentHtml(st.mine); wireRecent(st.mine); const d = box.querySelector('.az'); if (d && window.innerWidth < 950) d.scrollIntoView({ block: 'start' }); });
     const r = st.sel && mine.find(x => x.id === st.sel);
+    if (r) wireExcButton(box, api, r, toast, () => refreshRecent(true));   // 23/12: «Solicitar excepción a Gerencia» (WhatsApp)
     if (r) wireUrgent(r, 'comercial');   // «Solicitar aprobación urgente» de SU solicitud (el servidor verifica que sea suya y esté pendiente)
     if (r && r.status === 'DEVUELTA_REVISION') wireCorrection(r, () => refreshRecent(true));
     if (r && r.status === 'DEVUELTA') {
@@ -549,10 +553,11 @@ async function mount(api, me, host) {
     H.detailSig = r ? signature(r) : null; H.detailR = r;
     m.innerHTML = '<button class="btn outline" type="button" id="hBack">← Volver al listado</button>' +
       (err ? '<div class="note warn" style="margin-top:10px">' + esc(err) + '</div>' : '<div style="margin-top:12px" class="card az-card">' + details(r, { notes: true, urgent: !!urgWho(), sync: syncText(),
-        actions: r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine ? correctionHtml(r) : revActionsHtml(r) }) + '</div>');
+        actions: (r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine ? correctionHtml(r) : revActionsHtml(r)) + (urgWho() === 'comercial' ? excButtonHtml(r) : '') }) + '</div>');
     if (r && urgWho()) wireUrgent(r, urgWho());
     if (r && r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine) wireCorrection(r, () => histDetail(m));
     if (r) wireRevActions(r, () => histDetail(m));
+    if (r && urgWho() === 'comercial') wireExcButton(m, api, r, toast, () => { H.detailSig = null; histDetail(m); });   // 23/12
     $('#hBack').onclick = () => { H.detail = null; H.detailSig = null; H.restoreScroll = H.scroll; render(); };   // vuelve SIN recargar: mismos filtros, mismo listado y posición
   }
   // quién pide la urgencia desde el Historial: el Comercial en «Mis solicitudes»; Despacho/Administrador como en Seguimiento

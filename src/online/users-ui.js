@@ -1,5 +1,6 @@
 // Admin → USUARIOS. Misma estética que la versión offline (cabecera oscura, tabla negra con línea cyan).
 import { esc, fmtDate, fmtDay } from './util.js';
+import { normWa } from './com-exc-api.js';   // 23/12: WhatsApp de Gerencia
 import { ROLES, ASSIGNABLE_ROLES, ROLE_LABEL, hasPerm, compatibleResponsables, MODULES, MODULE_LABEL, roleModules, ROLE_PERMISSIONS, SENSITIVE_PERMISSIONS } from '../../supabase/functions/_shared/rules.js';
 import { PERM_GROUPS, PERM_LABEL, appFrame, isRc4 } from './rc4-ui.js';
 // RC4: roles que tienen superior asignado y qué roles pueden ser su superior
@@ -265,6 +266,16 @@ export class UsersPanel {
     });
     return m;
   }
+  // 23/12 · «WhatsApp para autorizaciones excepcionales»: aparece SOLO si el usuario editado es la Gerencia configurada en el servidor.
+  // Cambiar el número cambia solo el DESTINATARIO del mensaje: nunca la facultad de aprobar (atada al usuario en el servidor).
+  async excField(m, u) {
+    let c = this.excCfg; if (!c) { try { c = this.excCfg = await this.api.comExcConfig(); } catch (e) { return; } }
+    if (!c || c.gerencia_user_id !== u.id || !m.isConnected || m.querySelector('#nuWa')) return;
+    const ph = m.querySelector('#nuPhone'); const lbl = ph && ph.closest('label'); if (!lbl) return;
+    lbl.insertAdjacentHTML('afterend', '<label data-exc-wa-field>WhatsApp para autorizaciones excepcionales<input id="nuWa" inputmode="tel" autocomplete="off" placeholder="+54 9 261 XXXXXXX" value="' + esc(c.whatsapp || '') + '" data-orig="' + esc(c.whatsapp || '') + '">' +
+      '<small style="display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:4px">Opcional. Con código de país (ej.: +54 9 261 XXXXXXX). Se usa para el mensaje de «Solicitar excepción a Gerencia».' +
+      (c.whatsapp_updated_at ? ' Último cambio: ' + esc(String(c.whatsapp_updated_by || '').split(' — ')[0]) + ' · ' + esc(fmtDate(c.whatsapp_updated_at)) + '.' : '') + (c.problem ? ' ' + esc(c.problem) : '') + '</small></label>');
+  }
   carrierChecks(selected, disabled) {
     return '<div class="carr">' + this.carriers.filter(c => c.kind === 'EXTERNO' && c.active).map(c => '<label><input type="checkbox" value="' + c.id + '"' + ((selected || []).includes(c.id) ? ' checked' : '') + (disabled ? ' disabled' : '') + '> ' + esc(c.name) + '</label>').join('') + '</div>';
   }
@@ -284,6 +295,7 @@ export class UsersPanel {
       (isNew ? '<label class="chk"><input type="checkbox" id="nuActive" checked> Activo</label><p style="margin:0;font-size:12px;color:var(--muted)">Se envía una invitación al email para que la persona cree su contraseña.</p>'
         : '<p style="margin:0;font-size:12px;color:var(--muted)">Si cambiás el email, se cambia también el email de acceso.</p>'),
       async mm => {
+        const wa = mm.querySelector('#nuWa'); if (wa) normWa(wa.value);   // 23/12: número inválido → no se guarda NADA (mensaje en el mismo formulario)
         const r = mm.querySelector('#nuRole').value;
         const carriers = [...mm.querySelectorAll('.carr input:checked')].map(i => i.value);
         const data = { full_name: mm.querySelector('#nuName').value, email: mm.querySelector('#nuEmail').value, phone: mm.querySelector('#nuPhone').value };
@@ -299,11 +311,13 @@ export class UsersPanel {
           payload.disabled_modules = this.disabledFrom(mm, r);
           await this.api.action('edit', payload);
           if (SUP_ROLES[r] && hasPerm(this.me, 'users.assign_supervisor') && !self) { const ns = mm.querySelector('#nuSup').value || null; if (ns !== (u.supervisor_user_id || null)) await this.api.setUserSupervisor(u.id, ns); }
+          if (wa && (normWa(wa.value) || '') !== (wa.dataset.orig || '')) { await this.api.comExcSetWhatsapp(u.id, wa.value); this.excCfg = null; }   // 23/12: WhatsApp de Gerencia (servidor valida y registra)
           this.say('Usuario actualizado: ' + data.full_name + '.');
         }
         await this.reload();
       });
     m.id = 'editModal';
+    if (!isNew && this.me.role === 'ADMIN' && this.api.comExcConfig) this.excField(m, u);   // 23/12: SOLO en la edición del usuario de Gerencia
     const roleSel = m.querySelector('#nuRole');
     const supOpts = r => SUP_ROLES[r] ? this.users.filter(x => SUP_ROLES[r].includes(x.role) && x.status === 'ACTIVO' && (!u || x.id !== u.id)) : sups;
     const sync = () => {

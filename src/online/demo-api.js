@@ -48,6 +48,7 @@ export function demoSeed() {
       Object.assign(u('u-wilfredo', 'Wilfredo Guzmán', 'wilfredo@okdespacho.demo', 'SOLO_LECTURA', 'ACTIVO', [], 8), { permission_overrides: { 'com.approve': true, 'rec.treasury': true } }),   // 23/12: Tesorería de recibos (demo)
       u('u-franco', 'Franco Gutiérrez', 'franco@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),
       u('u-gabriela', 'Gabriela Brandani', 'gabriela@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8),
+      Object.assign(u('u-andrea', 'Andrea Atencio (demo)', 'andrea@okdespacho.demo', 'ADMIN', 'ACTIVO', [], 8), { permission_overrides: { 'com.gerencia_excepcion': true } }),   // 23/12: Gerencia · excepciones por WhatsApp (demo, ficticio)
       u('u-operario', 'Operario Depósito', 'operario@okdespacho.demo', 'OPERARIO_DEPOSITO', 'ACTIVO', [], 8),
       u('u-devmc', 'Control Devoluciones Demo', 'devoluciones@okdespacho.demo', 'DEVOLUCIONES_MONTECASEROS', 'ACTIVO', [], 9)   // 18/12 · Devoluciones (beta), ficticio
     ],

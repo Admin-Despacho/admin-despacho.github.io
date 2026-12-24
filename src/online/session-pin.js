@@ -9,6 +9,14 @@ const POLICY = {
   TRANSPORTISTA_INTERNO: { mode: 'DAILY', label: 'una vez por día' }
 };
 const MAX_ATTEMPTS = 5;
+// 23/12 · EXCEPCIÓN INDIVIDUAL Y CENTRALIZADA: la Gerencia que resuelve excepciones por WhatsApp (Andrea Atencio) no usa PIN ni bloqueo local.
+// La decide el SERVIDOR: el permiso «com.gerencia_excepcion» existe SOLO para el UUID configurado (ningún rol lo trae) y llega con los permisos
+// efectivos de siempre. Si el servidor revoca la sesión o desactiva el usuario, la app cierra la sesión igual que para todos.
+export function pinExempt(me) {
+  if (!me || me.status !== 'ACTIVO') return false;
+  if (Array.isArray(me.effective_permissions)) return me.effective_permissions.includes('com.gerencia_excepcion');
+  return !!(me.permission_overrides && me.permission_overrides['com.gerencia_excepcion'] === true);   // modo demo (mismas reglas)
+}
 const enc = new TextEncoder();
 const hex = a => [...new Uint8Array(a)].map(x => x.toString(16).padStart(2,'0')).join('');
 const unhex = s => new Uint8Array((s.match(/.{1,2}/g)||[]).map(x => parseInt(x,16)));
@@ -69,9 +77,10 @@ function modalBase(me, title, text) {
   setTimeout(()=>m.querySelector('#pinA')?.focus(),0);
   return m;
 }
-export function pinPolicy(role) { return POLICY[role] || null; }
+export function pinPolicy(role, me) { return me && pinExempt(me) ? null : POLICY[role] || null; }
 
 export async function ensurePinGate(api, me, opts={}) {
+  if (pinExempt(me)) return { enabled:false, exempt:true };   // 23/12: Gerencia (ver pinExempt)
   const policy=POLICY[me && me.role]; if (!policy || !crypto?.subtle) return { enabled:false };
   let cfg=read(me.id);
   const fresh = (()=>{ try { const v=sessionStorage.getItem('okd_fresh_login')==='1'; sessionStorage.removeItem('okd_fresh_login'); return v; } catch(e){ return false; } })();
@@ -126,6 +135,7 @@ export async function ensurePinGate(api, me, opts={}) {
 }
 
 export function startPinLockWatcher(api, me, opts={}) {
+  if (pinExempt(me)) return ()=>{};   // 23/12: sin bloqueo por inactividad ni por cambio de día para Gerencia
   const policy=POLICY[me && me.role]; if(!policy) return ()=>{};
   let busy=false;
   const check=async()=>{

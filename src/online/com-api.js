@@ -507,7 +507,8 @@ export const DemoCom = {
       assigned_approver: this._comName(q.assigned_approver_id), assigned_approver_id: q.assigned_approver_id, decided_by: this._comName(q.decided_by), decided_as: q.decided_as, decided_at: q.decided_at, created_at: q.created_at, updated_at: q.updated_at,
       version: q.version, current_terms: q.current_terms, final_terms: q.final_terms, original_terms: full ? q.original_terms : null, notes: full ? q.notes : null, kpi: full ? (this.db.com.settings.kpi_mode === 'PROVISORIO' ? q.kpi : { status: 'DESHABILITADO', provisional: true, detail: 'KPI DESHABILITADO — pendiente de verificar los informes de Cianbox. La autorización es manual.' }) : null,
       review: q.review_state ? { state: q.review_state, by: this._comName(q.review_by), round: q.review_round || 0, since: q.review_since || null, reviewed_at: q.reviewed_at || null, reviewed_by: this._comName(q.reviewed_by), admin_since: q.admin_since || null, mine: (this._sessUser && this._sessUser === q.requested_by) || false } : null,
-      timeline: ev.map(e => ({ seq: e.seq, kind: e.kind, by: e.actor_label, at: e.at, reason: full ? e.reason : null, assigned: this._comName(e.assigned), terms_after: full ? e.terms_after : null })) };
+      timeline: ev.map(e => ({ seq: e.seq, kind: e.kind, by: e.actor_label, at: e.at, reason: full ? e.reason : null, assigned: this._comName(e.assigned), terms_after: full ? e.terms_after : null })),
+      exception: this._excView ? this._excView(q) : null };   // 23/12: excepción de Gerencia (= servidor)
   },
   async comList(scope, status = null, limit = 30, offset = 0) {
     const me = await this._comMe(), c = this._com(), adm = this._comAdmin(me); this._hoursReturnDue();   // = tarea por minuto del servidor
