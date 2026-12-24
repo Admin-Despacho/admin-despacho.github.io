@@ -5,7 +5,8 @@ import { hasPerm } from '../../supabase/functions/_shared/rules.js';
 export const SupabaseExc = {
   comExcConfig() { return this._rpc('com_exc_config', {}); },
   comExcSetWhatsapp(userId, phone) { return this._rpc('com_exc_set_whatsapp', { p_user: userId, p_phone: phone || '' }); },
-  comExcRequest(id, version) { return this._rpc('com_exc_request', { p_id: id, p_version: version }); },
+  comExcSubmit(id, version, observation) { return this._rpc('com_exc_submit', { p_id:id, p_version:version, p_observation:observation }); },
+  comExcPrepare(id, version) { return this._rpc('com_exc_prepare', { p_id: id, p_version: version }); },
   comExcOpen(excId) { return this._rpc('com_exc_open', { p_exc: excId }); },
   comExcResolve(excId, decision, note) { return this._rpc('com_exc_resolve', { p_exc: excId, p_decision: decision, p_note: note || null }); }
 };
@@ -31,10 +32,16 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xx
 export const DemoExc = {
   _exc() { const c = this.db.com; c.exc = c.exc || { settings: { gerencia_user_id: 'u-andrea', whatsapp: null, whatsapp_updated_by: null, whatsapp_updated_at: null }, items: [] }; return c.exc; },
   _excIsGerencia(me) { return !!me && me.status === 'ACTIVO' && me.id === this._exc().settings.gerencia_user_id && hasPerm(me, 'com.gerencia_excepcion'); },
+  _excAdmin(u,q) {
+    return u?.role==='ADMIN' && u.status==='ACTIVO' && u.id!==q.requested_by && u.id!==this._exc().settings.gerencia_user_id && hasPerm(u,'com.approve');
+  },
   _excView(q) {
+    const can_prepare=this._excAdmin(this.db.users.find(u=>u.id===this._sessUser),q);
+    if(q.intake?.request_version===q.version && ['DEVUELTA','RECHAZADA'].includes(q.status) && !this._exc().items.some(x=>x.request_id===q.id && x.request_version===q.version))
+      return {...q.intake,can_prepare};
     const X = (this.db.com.exc || { items: [] }).items.filter(x => x.request_id === q.id).sort((a, b) => b.request_version - a.request_version)[0];
     if (!X) return null; const n = id => id ? this._comName(id) : null;
-    return { id: X.id, status: X.status, request_version: X.request_version, vigente: X.status === 'PENDIENTE' && X.request_version === q.version && X.origin_status === q.status,
+    return { can_prepare,observation:X.observation,id: X.id, status: X.status, request_version: X.request_version, vigente: X.status === 'PENDIENTE' && X.request_version === q.version && X.origin_status === q.status,
       origin_status: X.origin_status, origin_reason: X.origin_reason, origin_by: n(X.origin_by), origin_at: X.origin_at, requested_by: n(X.requested_by), requested_at: X.requested_at,
       resolved_by: n(X.resolved_by), resolved_at: X.resolved_at, note: X.note, requested_terms: X.requested_terms };
   },
@@ -52,9 +59,20 @@ export const DemoExc = {
     (this.db.auditLog = this.db.auditLog || []).push({ actor_id: me.id, action: 'COM_GERENCIA_WHATSAPP', target_id: userId, before: { whatsapp: s.whatsapp }, after: { whatsapp: w }, at: now() });
     Object.assign(s, { whatsapp: w, whatsapp_updated_by: me.id, whatsapp_updated_at: now() }); this._save(); return { whatsapp: w, changed: true, updated_at: s.whatsapp_updated_at };
   },
-  async comExcRequest(id, version) {
+  async comExcSubmit(id,version,observation) {
+    const me=await this._comMe(), q=this._com().requests.find(x=>x.id===id);
+    if(!q || q.requested_by!==me.id || !hasPerm(me,'com.request') || q.version!==version || !['DEVUELTA','RECHAZADA'].includes(q.status)) throw E('FORBIDDEN');
+    if(q.intake?.request_version===version) return {repeated:true};
+    const admins=this.db.users.filter(u=>this._excAdmin(u,q));
+    if(!admins.length) throw E('SIN_ADMIN','No hay administradores disponibles');
+    q.intake={status:'ADMIN',origin_status:q.status,request_version:version,observation};
+    const n=this._comEvent(q,'EXCEPCION_ADMIN','Solicitud de excepción a Administración',null,null,me);
+    for(const u of admins) this._comNotify(q,n,u.id,'EXCEPCION_ADMIN','Excepción para revisar · '+q.number,me.full_name);
+    this._save(); return {repeated:false};
+  },
+  async comExcPrepare(id, version) {
     const me = await this._comMe(), c = this._com(), q = c.requests.find(x => x.id === id);
-    if (!q || q.requested_by !== me.id || !hasPerm(me, 'com.request')) throw E('FORBIDDEN');
+    if (!q || !this._excAdmin(me,q) || q.intake?.request_version!==version) throw E('FORBIDDEN');
     if (!['RECHAZADA', 'DEVUELTA'].includes(q.status)) throw E('NO_ELEGIBLE', 'solo se pide excepción de una solicitud rechazada o devuelta por Administración');
     if (version == null || q.version !== version) throw E('CONFLICT', 'la solicitud cambió; actualizá la pantalla');
     const X0 = this._exc(), s = X0.settings, g = (this.db.users || []).find(u => u.id === s.gerencia_user_id);
@@ -66,14 +84,14 @@ export const DemoExc = {
     else {
       const ev = c.events.filter(e => e.request_id === q.id && ['RECHAZADA', 'DEVUELTA_CON_MODIFICACIONES'].includes(e.kind)).sort((a, b) => b.seq - a.seq)[0] || {};
       X = { id: uuid(), request_id: q.id, request_version: q.version, origin_status: q.status, origin_seq: ev.seq || null, origin_reason: ev.reason || null, origin_by: ev.actor_id || null, origin_at: ev.at || null,
-        requested_terms: q.status === 'DEVUELTA' ? (ev.terms_before || q.current_terms) : q.current_terms, status: 'PENDIENTE', requested_by: me.id, requested_at: now(), resolved_by: null, resolved_at: null, note: null };
+        requested_terms: q.status === 'DEVUELTA' ? (ev.terms_before || q.current_terms) : q.current_terms, status: 'PENDIENTE', requested_by: q.requested_by, observation:q.intake.observation, requested_at: now(), resolved_by: null, resolved_at: null, note: null };
       X0.items.push(X);
       const n = this._comEvent(q, 'EXCEPCION_SOLICITADA', 'Canal: WhatsApp · mensaje preparado para envío (la app no puede confirmar el envío ni la lectura)', null, null, me);
-      this._comNotify(q, n, g.id, 'EXCEPCION_SOLICITADA', 'Autorización ' + q.number + ' · excepción solicitada a Gerencia', 'Pedida por ' + this._comName(me.id));
+      this._comNotify(q, n, g.id, 'EXCEPCION_SOLICITADA', 'Autorización ' + q.number + ' · excepción solicitada a Gerencia', 'Pedida por ' + this._comName(q.requested_by));
       this._save();
     }
     return { exception_id: X.id, repeated: rep, whatsapp: s.whatsapp, gerencia: g.full_name,
-      request: { number: q.number, kind: q.kind, client: q.client && q.client.razon_social, comercial: me.full_name, status: q.status, terms: X.requested_terms, reason: X.origin_reason, usd_ars: q.usd_ars || null } };
+      request: { number: q.number, kind: q.kind, client: q.client && q.client.razon_social, comercial: this._comName(q.requested_by), observation:X.observation, status: q.status, terms: X.requested_terms, reason: X.origin_reason, usd_ars: q.usd_ars || null } };
   },
   async comExcOpen(excId) {
     const me = await this._comMe(), c = this._com(); if (!this._excIsGerencia(me)) return { restricted: true };

@@ -1,6 +1,5 @@
 // AUTORIZACIÓN EXCEPCIONAL DE GERENCIA POR WHATSAPP (23/12/2026) · interfaz.
-//  · Comercial: botón verde «Solicitar excepción a Gerencia» dentro del detalle de SU solicitud rechazada o devuelta → el servidor registra
-//    (o recupera) la excepción y la app abre WhatsApp (wa.me) con el mensaje armado. Solo falta tocar «Enviar» en WhatsApp.
+// Comercial registra el pedido interno. Administración prepara el WhatsApp.
 //  · Andrea (Gerencia): el enlace abre DIRECTO la solicitud; dos botones grandes. Sin PIN, sin confirmaciones extra.
 //  · Todos: estado de la excepción dentro del detalle existente («APROBADA POR EXCEPCIÓN DE GERENCIA», etc.).
 // Nada se decide al abrir el enlace: solo al tocar un botón (llamada autenticada al servidor). Sin consultas periódicas.
@@ -24,11 +23,12 @@ export function condicion(kind, t) {
 // mensaje de WhatsApp (formato del pedido; sin datos inventados, sin credenciales ni tokens: el enlace solo identifica la excepción)
 export function excMessage(d, link) {
   const r = d.request || {}, nombre = String(d.gerencia || '').trim().split(/\s+/)[0];
-  const L = ['Hola' + (nombre ? ' ' + nombre : '') + ' 👋', '', 'Solicito una autorización excepcional para la siguiente operación.', '',
+  const L = ['Hola' + (nombre ? ' ' + nombre : '') + ' 👋', '', 'Desde Administración te acercamos un pedido de autorización excepcional para la siguiente operación.', '',
     '📋 *Solicitud:* ' + r.number, '👤 *Cliente:* ' + (r.client || '—'), '🧑‍💼 *Comercial:* ' + (r.comercial || '—'),
     '💰 *Importe:* ' + moneyAR(r.terms && r.terms.amount), '📌 *Condición:* ' + condicion(r.kind, r.terms), '',
     (r.status === 'DEVUELTA' ? '🟠' : '🔴') + ' *Resolución de Administración:* ' + (ORIGEN[r.status] || r.status)];
   if (r.reason) L.push('', '📝 *Motivo:*', String(r.reason).trim());
+  if (r.observation) L.push('', '*Observación de Comercial:*', r.observation);
   L.push('', 'Podés revisar y resolver la solicitud desde el siguiente enlace:', '', link, '', '*OK Accesorios*');
   return L.join('\n');
 }
@@ -47,11 +47,14 @@ export function excEligible(r) {
   const x = r.exception; return !(x && x.request_version === r.version && x.status !== 'PENDIENTE');
 }
 export function excButtonHtml(r) {
-  if (!excEligible(r)) return '';
-  const pend = r.exception && r.exception.request_version === r.version && r.exception.status === 'PENDIENTE';
-  return '<div class="az-excbox" data-exc-box><button type="button" class="btn az-wa" data-exc-go="' + esc(r.id) + '">' + WA_ICON + '<span>Solicitar excepción a Gerencia</span></button>' +
-    (pend ? '<p class="micro">Ya la pediste: se reenvía el mismo enlace, sin duplicar el pedido.</p>' : '') + '<div class="az-excmsg" data-exc-msg role="status" aria-live="polite">' +
-    (LAST.has(r.id) ? waNote(LAST.get(r.id).url, LAST.get(r.id).opened) : '') + '</div></div>';
+  if (!excEligible(r) || r.exception?.request_version === r.version) return '';
+  return '<div class="az-excbox"><label class="field">Observación de Comercial (opcional)<textarea class="input" style="min-height:90px" maxlength="500" data-exc-note placeholder="Contá por qué solicitás la excepción"></textarea></label><p class="micro">Administración verá tu observación y se incluirá en el WhatsApp para Andrea.</p><button type="button" class="btn primary" data-exc-go="' + esc(r.id) + '">Solicitar excepción a Administración</button><div data-exc-msg role="status"></div></div>';
+}
+export function adminExcHtml(r) {
+  const x=r?.exception;
+  if (!x?.can_prepare || x.request_version!==r.version || !(x.status==='ADMIN'||x.vigente)) return '';
+  const last=LAST.get(r.id);
+  return '<div class="az-excbox"><button type="button" class="btn az-wa" data-exc-admin data-exc-go="'+esc(r.id)+'">'+WA_ICON+'Enviar a Andrea por WhatsApp</button><div data-exc-msg role="status">'+(last?.version===r.version?waNote(last.url,last.opened):'')+'</div></div>';
 }
 export function wireExcButton(host, api, r, toast, after) {
   const b = host.querySelector('[data-exc-go="' + (window.CSS && CSS.escape ? CSS.escape(r.id) : r.id) + '"]'); if (!b) return;
@@ -59,10 +62,17 @@ export function wireExcButton(host, api, r, toast, after) {
   b.onclick = async () => {
     if (b.disabled) return; b.disabled = true; if (msg) msg.innerHTML = '';
     try {
-      const d = await api.comExcRequest(r.id, r.version);
+      if (!b.hasAttribute('data-exc-admin')) {
+        await api.comExcSubmit(r.id,r.version,host.querySelector('[data-exc-note]').value.trim());
+        b.hidden=true;
+        msg.textContent='Excepción solicitada a Administración.';
+        if(after) after();
+        return;
+      }
+      const d = await api.comExcPrepare(r.id, r.version);
       const url = waUrl(d.whatsapp, excMessage(d, excLink(d.exception_id)));
       const w = window.open(url, '_blank'); if (w) { try { w.opener = null; } catch (e) { } }
-      LAST.set(r.id, { url, opened: !!w }); if (msg) msg.innerHTML = waNote(url, !!w);
+      LAST.set(r.id, { url, opened: !!w, version:r.version }); if (msg) msg.innerHTML = waNote(url, !!w);
       if (after && !d.repeated) after();
     } catch (e) { if (msg) msg.innerHTML = '<div class="note warn" data-exc-err>' + esc(errMsg(e)) + '</div>'; else toast(errMsg(e), true); }
     finally { b.disabled = false; }
@@ -98,7 +108,7 @@ export async function renderExcepcion(api, me, excId, host, opts = {}) {
     linea('Fecha', fechaHora(r.created_at)) + linea('Comercial', esc(person(r.requested_by).name || '—')) + linea('Sucursal', origen) +
     linea('Condición', esc(condicion(r.kind, t))) + sched + linea('CUIT / Documento', esc((r.client && (r.client.cuit || ((r.client.doc_type || '') + ' ' + (r.client.doc_number || '')).trim())) || '')) +
     linea('Pedido', esc(r.order_ref || '')) + (r.notes ? linea('Observaciones de Comercial', esc(r.notes)) : '') +
-    (opts.kpiHtml ? opts.kpiHtml(r, t) : '') + motivo + '<div data-exc-actions>' + acciones + '</div>' +
+    (opts.kpiHtml ? opts.kpiHtml(r, t) : '') + motivo + (x.observation ? '<div class="note" style="white-space:pre-wrap;overflow-wrap:anywhere"><b>Observación de Comercial</b><br>'+esc(x.observation)+'</div>' : '') + '<div data-exc-actions>' + acciones + '</div>' +
     '<details class="az-exc-tl"><summary>Ver trazabilidad</summary>' + timeline(r) + '</details></div>' +
     (opts.home ? '<a class="btn soft wfull" href="' + opts.home + '" data-exc-home>Ir a OK Despacho</a>' : '') + '</div>';
   host.querySelectorAll('[data-exc-home]').forEach(a => a.onclick = ev => { ev.preventDefault(); location.replace(location.pathname + '#/dashboard'); location.reload(); });   // resto de la app: arranque normal

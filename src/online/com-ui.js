@@ -2,7 +2,7 @@ import { usdLabel, parseRate } from './com-usd.js';
 import { vCuotas, vPagos } from './com-cuotas.js';   // 16/12: cuotas a cobrar + comportamiento de pago
 import { vRecibos, menuMas, recAdminHtml, wireRecAdmin } from './rec-ui.js';   // 23/12: recibos digitales (interruptor rec_settings.enabled)
 import { hasPerm } from '../../supabase/functions/_shared/rules.js';
-import { excButtonHtml, wireExcButton, excParam, renderExcepcion } from './com-exc.js';   // 23/12: excepción de Gerencia por WhatsApp
+import { adminExcHtml, excButtonHtml, wireExcButton, excParam, renderExcepcion } from './com-exc.js';   // 23/12: excepción de Gerencia por WhatsApp
 // AUTORIZACIONES COMERCIALES · pantallas con el DISEÑO APROBADO (HTML de referencia). Liviano para celular: sin librerías,
 // búsqueda en el servidor, sin descargar el padrón ni archivos financieros. El servidor valida TODO (permisos, términos, decisiones).
 import '../styles/com.css';
@@ -335,7 +335,11 @@ async function mount(api, me, host) {
     if (disposed || st.locked) return;
     try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { }
     $('#comModal').innerHTML = '<div class="modalbg"><div class="modal"><div class="sectionhead"><h2>Avisos</h2><button class="btn outline" type="button" data-close>Cerrar</button></div>' +
-      (bellItems.map(x => '<div class="note' + (x.read ? '' : ' warn') + '" style="margin:6px 0"><b>' + esc(x.title) + '</b><br><small>' + esc(x.body || '') + ' · ' + when(x.at) + '</small></div>').join('') || '<p class="micro">Sin avisos.</p>') + '</div></div>';
+      (bellItems.map(x => '<div class="note' + (x.read ? '' : ' warn') + '" style="margin:6px 0"><b>' + esc(x.title) + '</b><br><small>' + esc(x.body || '') + ' · ' + when(x.at) + '</small>' + (x.kind==='EXCEPCION_ADMIN'?'<br><button type="button" class="btn outline" data-exc-review="'+esc(x.request_id)+'">Ver solicitud</button>':'')+'</div>').join('') || '<p class="micro">Sin avisos.</p>') + '</div></div>';
+    host.querySelectorAll('[data-exc-review]').forEach(b=>b.onclick=()=>{
+      $('#comModal').innerHTML='';
+      st.tab='historial'; st.hist.detail={id:b.dataset.excReview}; nav(); render();
+    });
     $('[data-close]').onclick = () => { $('#comModal').innerHTML = ''; tick(); };   // al cerrar se aplica lo que quedó pendiente
   }
   // ---------- vistas ----------
@@ -553,11 +557,11 @@ async function mount(api, me, host) {
     H.detailSig = r ? signature(r) : null; H.detailR = r;
     m.innerHTML = '<button class="btn outline" type="button" id="hBack">← Volver al listado</button>' +
       (err ? '<div class="note warn" style="margin-top:10px">' + esc(err) + '</div>' : '<div style="margin-top:12px" class="card az-card">' + details(r, { notes: true, urgent: !!urgWho(), sync: syncText(),
-        actions: (r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine ? correctionHtml(r) : revActionsHtml(r)) + (urgWho() === 'comercial' ? excButtonHtml(r) : '') }) + '</div>');
+        actions: (r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine ? correctionHtml(r) : revActionsHtml(r)) + (adminExcHtml(r) || (urgWho() === 'comercial' ? excButtonHtml(r) : '')) }) + '</div>');
     if (r && urgWho()) wireUrgent(r, urgWho());
     if (r && r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine) wireCorrection(r, () => histDetail(m));
     if (r) wireRevActions(r, () => histDetail(m));
-    if (r && urgWho() === 'comercial') wireExcButton(m, api, r, toast, () => { H.detailSig = null; histDetail(m); });   // 23/12
+    if (r) wireExcButton(m, api, r, toast, () => { H.detailSig = null; histDetail(m); });   // 23/12
     $('#hBack').onclick = () => { H.detail = null; H.detailSig = null; H.restoreScroll = H.scroll; render(); };   // vuelve SIN recargar: mismos filtros, mismo listado y posición
   }
   // quién pide la urgencia desde el Historial: el Comercial en «Mis solicitudes»; Despacho/Administrador como en Seguimiento

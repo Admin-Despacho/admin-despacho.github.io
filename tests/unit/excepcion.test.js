@@ -61,23 +61,28 @@ describe('EXC · demo (mismas reglas que el servidor)', () => {
   });
   it('EXU-06 pedido idempotente, solo Andrea resuelve, aprobación con el circuito habitual y doble toque sin duplicar', async () => {
     await as('comercial.montecaseros@okdespacho.demo');
-    const a = await api.comExcRequest(ids[0], ver(ids[0])), b = await api.comExcRequest(ids[0], ver(ids[0]));
+    await api.comExcSubmit(ids[0],ver(ids[0]),'Acuerdo comercial');
+    await expect(api.comExcPrepare(ids[0],ver(ids[0]))).rejects.toMatchObject({code:'FORBIDDEN'});
+    await as('gabriela@okdespacho.demo');
+    const a = await api.comExcPrepare(ids[0], ver(ids[0])), b = await api.comExcPrepare(ids[0], ver(ids[0]));
+    expect(a.request.observation).toBe('Acuerdo comercial');
     expect([a.exception_id === b.exception_id, b.repeated, a.whatsapp]).toEqual([true, true, '+5492615550101']);
     await as('gabriela@okdespacho.demo'); expect(await api.comExcOpen(a.exception_id)).toEqual({ restricted: true });
     await expect(api.comExcResolve(a.exception_id, 'APROBAR')).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await as('andrea@okdespacho.demo'); const r1 = await api.comExcResolve(a.exception_id, 'APROBAR'), r2 = await api.comExcResolve(a.exception_id, 'APROBAR');
     expect([r1.status, r2.repeated]).toEqual(['APROBADA', true]); await expect(api.comExcResolve(a.exception_id, 'RECHAZAR')).rejects.toMatchObject({ code: 'CONFLICT' });
     const q = api.db.com.requests.find(x => x.id === ids[0]); expect([q.status, q.decided_as, q.decided_by]).toEqual(['APROBADA', 'GERENCIA_EXCEPCION', 'u-andrea']);
-    expect(api.db.com.events.filter(e => e.request_id === ids[0]).map(e => e.kind)).toEqual(['ENVIADA', 'PENDIENTE', 'RECHAZADA', 'EXCEPCION_SOLICITADA', 'APROBADA_EXCEPCION_GERENCIA']);
+    expect(api.db.com.events.filter(e => e.request_id === ids[0]).map(e => e.kind)).toEqual(['ENVIADA', 'PENDIENTE', 'RECHAZADA', 'EXCEPCION_ADMIN', 'EXCEPCION_SOLICITADA', 'APROBADA_EXCEPCION_GERENCIA']);
   });
   it('EXU-07 devuelta: pide lo original; corregida y reenviada → enlace sin efecto', async () => {
-    await as('comercial.montecaseros@okdespacho.demo'); const x = await api.comExcRequest(ids[1], ver(ids[1]));
-    expect(x.request.terms.amount).toBe(800000); await api.comRespond(ids[1], ver(ids[1]), true, 'acepto');
+    await as('comercial.montecaseros@okdespacho.demo'); await api.comExcSubmit(ids[1],ver(ids[1]),''); await as('gabriela@okdespacho.demo'); const x = await api.comExcPrepare(ids[1], ver(ids[1]));
+    expect(x.request.terms.amount).toBe(800000); await as('comercial.montecaseros@okdespacho.demo'); await api.comRespond(ids[1], ver(ids[1]), true, 'acepto');
     await as('andrea@okdespacho.demo'); expect((await api.comExcOpen(x.exception_id)).exception.vigente).toBe(false);
     await expect(api.comExcResolve(x.exception_id, 'APROBAR')).rejects.toMatchObject({ code: 'SIN_EFECTO' });
   });
   it('EXU-08 sin número configurado: el aviso pedido', async () => {
     api.db.com.exc.settings.whatsapp = null; api._save(); await as('comercial.montecaseros@okdespacho.demo');
-    await expect(api.comExcRequest(ids[0], ver(ids[0]))).rejects.toThrow('El número de WhatsApp de Gerencia aún no ha sido configurado. Contactá a Administración.');
+    await api.comExcSubmit(ids[0],ver(ids[0]),""); await as("gabriela@okdespacho.demo");
+    await expect(api.comExcPrepare(ids[0], ver(ids[0]))).rejects.toThrow('El número de WhatsApp de Gerencia aún no ha sido configurado. Contactá a Administración.');
   });
 });
