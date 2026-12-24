@@ -60,6 +60,11 @@ describe('RX · borrador → servidor', () => {
 
 describe('RX · correo del recibo aprobado', () => {
   const r = { id: 'r1', number: 1, version: 2, status: 'APROBADO', currency: 'ARS', total_cents: 24300075, signed: true, data: datos(), resolved_by_name: 'Wilfredo Guzmán', resolved_at: '2026-12-23T15:00:00Z' };
+  it('El PDF presentado no se anuncia como aprobado', () => {
+    const m=reciboEmail({r:{...r,status:'PENDIENTE',created_at:r.resolved_at}});
+    expect(m.text).toContain('PENDIENTE DE VALIDACIÓN');
+    expect(m.html+m.text).not.toMatch(/aprobado|constancia definitiva/i);
+  });
   it('RXU-06 asunto, aprobado por Tesorería y sin datos de más', () => {
     const m = reciboEmail({ r }); expect(m.subject).toBe('OK Accesorios · Recibo X Nº 0000001 · $ 243.000,75');
     expect(m.html).toMatch(/RECIBO APROBADO POR TESORERÍA/); expect(m.html).toMatch(/Wilfredo Guzmán/); expect(m.html).not.toMatch(/<script/i);
@@ -74,7 +79,7 @@ describe('RX · correo del recibo aprobado', () => {
     const out = await sendReciboEmails({ store, provider });
     expect(out).toEqual([{ id: 'j1', status: 'SENT' }, { id: 'j2', status: 'ERROR' }, { id: 'j3', status: 'ERROR' }]);
     expect(sent.length).toBe(1); expect(sent[0].idempotencyKey).toBe('rec|r1|APROBADO|a@ejemplo.com'); expect(sent[0].attachments[0].filename).toBe('Recibo.pdf');
-    expect(upd.j2.error).toMatch(/falta el PDF/); expect(upd.j3.error).toMatch(/no está aprobado/);
+    expect(upd.j2.error).toMatch(/falta el PDF/); expect(upd.j3.error).toMatch(/estado o versión/);
     await sendReciboEmails({ store, provider }); expect(sent.length).toBe(1);   // reintentos: SOLO los que fallaron (y siguen fallando por su causa)
   });
   it('RXU-08 falla del proveedor: queda ERROR con el motivo (reintento seguro por la misma clave)', async () => {
@@ -123,7 +128,7 @@ describe('RX · demo (mismas reglas que el servidor)', () => {
     const ok = await api.recResolve(uid(1), 1, 'APROBAR', null, undefined, 'opC');
     await expect(api.recResolve(uid(1), 1, 'RECHAZAR', 'tarde', null, 'opD')).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(ok.status).toBe('APROBADO'); expect((await api.recResolve(uid(1), 1, 'APROBAR', null, undefined, 'opC')).repeated).toBe(true);
-    const d = await api.recDetail(uid(1)); expect(d.mail).toEqual([expect.objectContaining({ status: 'ESPERA_PDF', to: 'cliente@ejemplo.com' })]);
+    const d = await api.recDetail(uid(1)); expect(d.mail).toEqual([expect.objectContaining({ status: 'SENT', to: 'cliente@ejemplo.com' })]);
     await as('comercial.montecaseros@okdespacho.demo'); await expect(api.recSubmit(uid(1), 1, datos(), [], 'qa@example.org', null, 'opE')).rejects.toMatchObject({ code: 'CONFLICT' });
   });
   it('RXU-13 Tesorería sin configurar: el envío avisa qué falta (no se asume nadie)', async () => {

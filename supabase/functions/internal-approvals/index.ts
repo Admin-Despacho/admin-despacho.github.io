@@ -1,3 +1,4 @@
+import {submissionPDF} from '../_shared/recibo-presentado.js';
 import { routedMailProvider, mailChannel } from '../_shared/corporate-mail.js';
 // Edge Function "internal-approvals". Secrets: CRON_SECRET, RESEND_API_KEY, REPORT_FROM, APP_URL.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -42,14 +43,30 @@ const resolutionStore = {
 };
 const recStore = {
   async listJobs(f: any) { let q = admin.from('rec_email_jobs').select('*').in('status', f.statuses); if (f.ids) q = q.in('id', f.ids); else q = q.lt('retry_count', 10); return must(await q.order('queued_at').limit(200)) as any[]; },
+  async claimJob(j:any) {
+    const now=Date.now();
+    const rows=must(await admin.from('rec_email_jobs').update({lease_until:new Date(now+300000).toISOString()})
+      .eq('id',j.id).eq('status',j.status).eq('retry_count',j.retry_count)
+      .or('lease_until.is.null,lease_until.lt.'+new Date(now).toISOString()).select('id'));
+    return !!rows?.length;
+  },
   async receiptFor(j: any) {
+    if(j.submission_version){
+      const version=j.submission_version;
+      const snap=must(await admin.from('rec_versions').select('*').eq('receipt_id',j.receipt_id).eq('version',version).single()) as any;
+      if(snap.email!==j.recipient) throw Error('El correo no coincide con la versión');
+      const signatures=must(await admin.from('rec_signatures').select('role,signer_name,png').eq('receipt_id',j.receipt_id).eq('version',version));
+      const r={...snap,number:j.submission_number,branch:j.submission_branch,status:'PENDIENTE'};
+      const bytes=await submissionPDF(r,signatures);
+      return {r,pdf:{file_name:'Recibo_X_'+String(r.number).padStart(7,'0')+'_v'+version+'.pdf',bytes}};
+    }
     const r = must(await admin.from('rec_receipts').select('*').eq('id', j.receipt_id).single()) as any;
     const p = r.resolved_by ? must(await admin.from('profiles').select('full_name').eq('id', r.resolved_by).maybeSingle()) as any : null;
     if (!r.pdf_path) return { r: { ...r, resolved_by_name: p?.full_name }, pdf: null };
     const f = await admin.storage.from('rec-files').download(r.pdf_path); if (f.error) throw new Error('PDF: ' + f.error.message);
     return { r: { ...r, resolved_by_name: p?.full_name }, pdf: { file_name: 'Recibo_X_' + String(r.number).padStart(7, '0') + '.pdf', bytes: new Uint8Array(await f.data.arrayBuffer()) } };
   },
-  async updateJob(id: string, patch: any) { must(await admin.from('rec_email_jobs').update(patch).eq('id', id)); }
+  async updateJob(id: string, patch: any) { must(await admin.from('rec_email_jobs').update({...patch,lease_until:null}).eq('id', id)); }
 };
 const sheetStore = {
   async listJobs() { return must(await admin.from('sheet_email_jobs').select('*').in('status', ['QUEUED', 'ERROR']).lt('retry_count', 5)) as any[]; },

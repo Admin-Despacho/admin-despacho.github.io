@@ -148,6 +148,7 @@ export const DemoRec = {
     if (!r) { r = { id, number: ++R.seq, status: 'PENDIENTE', version: 1, author_id: me.id, branch: br, currency: v.currency, total_cents: v.total, data: v.d, email: e, signed, created_at: t, submitted_at: t, updated_at: t, resolved_by: null, resolved_as: null, resolved_at: null, resolution_reason: null, pdf_path: null }; R.receipts.push(r); }
     else Object.assign(r, { version: ver, status: 'PENDIENTE', currency: v.currency, total_cents: v.total, data: v.d, email: e, signed, branch: br, submitted_at: t, updated_at: t, resolved_by: null, resolved_as: null, resolved_at: null, resolution_reason: null });
     sigs.forEach(s => R.signatures.push({ receipt_id: id, version: ver, role: s.rol, signer_name: s.aclaracion, png_b64: s.png_b64, sha256: s.sha256, user_id: me.id, at: t }));
+    R.jobs.push({id:'rj-'+(R.jobs.length+1),receipt_id:id,recipient:e,idempotency_key:id+'|PRESENTADO|'+ver,status:'SENT',queued_at:t,sent_at:t,error:null,retry_count:0,demo:'Envío simulado'});
     R.versions.push({ receipt_id: id, version: ver, data: v.d, currency: v.currency, total_cents: v.total, email: e, signed, created_by: me.id, created_at: t });
     this._recEv(r, ver, ver === 1 ? 'ENVIADO' : 'REENVIADO', me.id, { total_cents: v.total, moneda: v.currency, firmas: sigs.length, cambios: old ? recDiff(old.data, v.d, old.email, e) : null });
     const tes = R.settings.treasurer_id, monto = (v.currency === 'USD' ? 'USD ' : 'ARS ') + (v.total / 100).toLocaleString('es-AR', { minimumFractionDigits: 2 });
