@@ -378,7 +378,9 @@ export async function vRecibos(m, ctx) {
 
   // ----------------------------------------------------- CARGA -----------------------------------------------------
   async function carga(L, Rt) {
-    if (S.nuevo) { S.nuevo = false; const n = nuevoBorrador(me, rcfg); await drafts.put(n); S.draft = n.id; }   // «+» → Cargar nuevo recibo (los borradores anteriores quedan)
+    if (S.nuevo) { S.nuevo = false; const n = nuevoBorrador(me, rcfg);
+      if(S.desdeFicha){n.tipo='CLIENTE';elegirEntrega(n,S.desdeFicha);S.desdeFicha=null;}
+      await drafts.put(n); S.draft = n.id; }   // «+» → Cargar nuevo recibo (los borradores anteriores quedan)
     const lista = await drafts.list(me.id); if (!L.isConnected) return;
     let d = S.draft && lista.find(x => x.id === S.draft) || null;
     if (!d) { L.innerHTML = '<div class="sectionhead"><h2>Carga del recibo</h2><button class="btn primary" type="button" data-rx-new>+ Nuevo recibo</button></div>' +

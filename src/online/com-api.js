@@ -45,6 +45,7 @@ export const SupabaseCom = {
     return { path };
   },
   comRegisterSource(kind, sha, size, name, type, path) { return this._rpc('com_register_source_file', { p_kind: kind, p_sha256: sha, p_size: size, p_name: name, p_mime: type, p_path: path }); },
+  comClienteFicha(id) { return this._rpc('com_cliente_ficha', { p_client:id }); },
   comSearchClients(q, limit = 12) { return this._rpc('com_search_clients', { p_q: q, p_limit: limit }); },
   comKpi(clientId) { return this._rpc('com_kpi_for_client', { p_client: clientId }); },
   comClientFinance(clientId) { return this._rpc('com_client_finance', { p_client: clientId }); },

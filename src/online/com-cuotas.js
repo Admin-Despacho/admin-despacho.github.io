@@ -135,6 +135,12 @@ export async function vCuotas(m, ctx) {
   m.querySelectorAll('[data-cq-undo]').forEach(b => b.onclick = async () => { const c = byId(b.dataset.cqUndo), why = prompt('Motivo para deshacer el cobro de ' + c.client + ' · cuota ' + c.n + '/' + c.of_n + ':');
     if (why == null) return; try { await api.comCuotaDeshacer(c.id, c.version, why); toast('Cobro deshecho: la cuota vuelve a pendiente.'); again(); } catch (e) { toast(errMsg(e), true); } });
   m.querySelectorAll('[data-cq-hist]').forEach(b => b.onclick = () => { const el = m.querySelector('[data-cq-histbox="' + b.dataset.cqHist + '"]'); if (el) el.hidden = !el.hidden; });
+  if(S.focusId){
+    const target=[...m.querySelectorAll('[data-cq-id]')].find(el=>el.dataset.cqId===S.focusId);
+    S.focusId=null;
+    if(target){target.style.border='2px solid #008b98';target.scrollIntoView({block:'center'});}
+    else toast('La cuota cambió. Volvé a consultar la ficha.');
+  }
   const cf = m.querySelector('[data-cq-cfg]'); if (cf) wireConfig(ctx, cf, S, again);
 }
 function calendario(S, L, today, st) {
@@ -181,7 +187,7 @@ function tarjeta(c, e, today, now, st, todas, admin) {
     (chips.length ? '<div class="cq-tqs">' + chips.join('') + '</div>' : '') + acc + hist + '</article>';
 }
 function modal(ctx, html) { const host = ctx.modal(); host.innerHTML = '<div class="modalbg"><div class="modal" role="dialog" aria-modal="true">' + html + '</div></div>'; return host; }
-function modalRecibo(ctx, c, today, again) {
+export function modalRecibo(ctx, c, today, again) {
   const host = modal(ctx, '<div class="sectionhead"><h2>Subir recibo y marcar cobrada</h2></div><p class="micro">' + esc(c.client) + ' · cuota ' + c.n + '/' + c.of_n + ' · saldo ' + pesos(c.pending) + ' · vence ' + esc(dmy(c.due)) + '</p>' +
     '<label class="field"><span>Recibo o comprobante de transferencia</span><label class="cq-drop" data-cq-drop><input type="file" accept="image/*,application/pdf" capture="environment" data-cq-file hidden>' +
       '<b>Arrastrá el comprobante acá o tocá para elegirlo</b><span class="micro">JPG, PNG, WebP o PDF · También podés pegar una captura con Ctrl + V</span></label></label>' +

@@ -1,5 +1,6 @@
+import { lupa, crearBuscador } from './com-buscador.js';
 import { usdLabel, parseRate } from './com-usd.js';
-import { vCuotas, vPagos } from './com-cuotas.js';   // 16/12: cuotas a cobrar + comportamiento de pago
+import { vCuotas, vPagos, modalRecibo } from './com-cuotas.js';   // 16/12: cuotas a cobrar + comportamiento de pago
 import { vRecibos, menuMas, recAdminHtml, wireRecAdmin } from './rec-ui.js';   // 23/12: recibos digitales (interruptor rec_settings.enabled)
 import { hasPerm } from '../../supabase/functions/_shared/rules.js';
 import { adminExcHtml, excButtonHtml, wireExcButton, excParam, renderExcepcion } from './com-exc.js';   // 23/12: excepción de Gerencia por WhatsApp
@@ -309,18 +310,47 @@ async function mount(api, me, host) {
   }
   // sesión revocada o permisos retirados: se DEJA de mostrar la información (nunca se sigue mostrando lo que ya no corresponde)
   function lockOut() {
-    st.locked = true; bellItems = []; seen.clear(); $('#comNav').replaceChildren(); if (ticker) ticker.stop();
+    st.locked = true; finder?.close(); bellItems = []; seen.clear(); $('#comNav').replaceChildren(); if (ticker) ticker.stop();
     $('#comModal').innerHTML = '';
     $('#comMain').innerHTML = '<div class="note warn" data-az-locked><b>Tu sesión o tus permisos cambiaron.</b> La información de autorizaciones dejó de mostrarse. Volvé a ingresar o consultá a Administración.</div>';
     setConn(false, { code: 'FORBIDDEN', message: 'Acceso denegado por el servidor' });
   }
-  const nav = () => { $('#comNav').innerHTML = (plusOn() ? '<button type="button" class="tab rx-plus" id="comPlus" aria-haspopup="dialog" aria-label="Cargar nueva solicitud o nuevo recibo" title="Cargar">+</button>' : '') +
+  const canReceipt=()=>!!(recOn()&&rcfg.can.create);
+  const finder=cfg.can_request && api.comClienteFicha && !excParam() && !alarmaParam()
+    ? crearBuscador({host,api,esc,docLabel,preBox,money:n=>'$ '+Number(n).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}),dmy,pill,canReceipt,lockOut,
+      forbidden:isForbidden,dead:()=>!alive()||st.locked,
+      pay:(x,today,again)=>modalRecibo({api,toast,modal:()=>$('#comModal')},x,today,again),
+      async go(op,c,data,i,valid){
+        if($('#comMain [data-okd-unsaved="1"]')&&!confirm('Hay datos sin guardar. ¿Querés descartarlos y continuar?'))return;
+        if(op==='FINANCIACION'||op==='ECHEQ'||op==='use'){
+          let kpi=null;
+          if(op==='FINANCIACION'){
+            try{kpi=await api.comKpi(c.id);}
+            catch(e){if(!valid())return;if(isForbidden(e))return lockOut();kpi={base:'FINANCIACION_OTORGADA',status:'ERROR_CONSULTA',detail:'No se pudo consultar el KPI.'};}
+          }
+          if(!valid())return;
+          Object.assign(st,{tab:'comercial',client:c,sel:null,type:op==='use'?'ECHEQ':op,kpi,pre:null,op:null});
+        }else if(op==='receipt'&&canReceipt()&&data.entrega){
+          st.tab='recibos';
+          st.rec=Object.assign(st.rec||{},{sub:'carga',draft:null,sel:null,nuevo:true,desdeFicha:data.entrega});
+        }else if(op==='due'){
+          const x=data.cuotas[i];
+          st.tab='cuotas';st.cuotas={scope:x.mine?'MIS':'TODAS',month:x.due.slice(0,7),filtro:'dia',sel:x.due,cfgOpen:false,focusId:x.id};
+        }else if(op==='payment'){
+          st.tab='pagos';st.pagos={dias:180,cli:c.id};
+        }else if(op==='history'||op==='req'){
+          st.tab='historial';st.hist={scope:cfg.can_view_all||cfg.is_admin?'TODAS':'MIS',f:{q:c.cuit||c.razon_social},detail:op==='req'?{id:data.solicitudes[i].id}:null,items:[],loaded:false,scroll:0,cursor:null,has_more:false,err:null};
+        }else return;
+        nav();await render();
+      }}) : null;
+  const nav = () => { finder?.close(); $('#comNav').innerHTML = (finder?lupa:'') + (plusOn() ? '<button type="button" class="tab rx-plus" id="comPlus" aria-haspopup="dialog" aria-label="Cargar nueva solicitud o nuevo recibo" title="Cargar">+</button>' : '') +
     tabs.map(([k, l]) => '<button type="button" class="tab ' + (st.tab === k ? 'active' : '') + '" data-tab="' + k + '">' + (k === 'recibos' ? recLabel() : l) + '</button>').join('') +
     '<button type="button" class="tab" id="comBell" title="Avisos">🔔 <span id="comBellN">0</span></button>';
     host.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { st.tab = b.dataset.tab; st.sel = null; nav(); render(); }); $('#comBell').hidden = receiptsOnly; $('#comBell').onclick = showBell;
+    if(finder) $('#comFind').onclick=finder.toggle;
     const plus = $('#comPlus'); if (plus) plus.onclick = () => menuMas($('#comModal'), { solicitud: !!cfg.can_request, recibo: !!(rcfg && rcfg.can.create),
       onSolicitud: () => { st.tab = 'comercial'; st.sel = null; nav(); render(); },   // el formulario comercial REAL (avisos, revisión, E-CHEQ, alarmas y permisos de siempre)
-      onRecibo: () => { st.tab = 'recibos'; st.rec = Object.assign(st.rec || {}, { sub: 'carga', draft: null, sel: null, nuevo: true }); nav(); render(); } }); };
+      onRecibo: () => { st.tab = 'recibos'; st.rec = Object.assign(st.rec || {}, { sub: 'carga', draft: null, sel: null, desdeFicha:null, nuevo: true }); nav(); render(); } }); };
   // ---------- campana: avisos internos (y alerta de escritorio si el navegador lo permite) ----------
   let seen = new Set(), bellItems = [];
   async function pollBell(first) {
