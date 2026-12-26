@@ -52,6 +52,60 @@ function createComAlarm(api, me) {
   const L = [];   // escuchas registradas (se quitan en dispose)
   const on = (t, ev, fn, o) => { t.addEventListener(ev, fn, o); L.push([t, ev, fn, o]); };
   ['pointerdown', 'keydown', 'touchstart'].forEach(ev => on(window, ev, unlock, { capture: true, passive: true }));
+  // Solamente los avisos que el servidor dirige a Wilfredo como tesorero.
+  const soft = a => me.id === '9ce734df-9d53-43b1-bafb-da3f06839dad' && a?.sheet_key === 'RECIBO';
+  let receipts = [], notice = null;
+  const seenReceipts = new Set(), cacheKey = 'okd:rec:seen:'+me.id;
+  try { for(const id of JSON.parse(localStorage.getItem(cacheKey)||'[]')) seenReceipts.add(id); } catch {}
+  function chime(){
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if(ctx.state !== 'running') return;
+      const t=ctx.currentTime;
+      [523,659].forEach((hz,i)=>{
+        const o=ctx.createOscillator(), g=ctx.createGain(), start=t+i*0.15;
+        o.type='sine'; o.frequency.value=hz;
+        g.gain.setValueAtTime(0,start); g.gain.linearRampToValueAtTime(.045,start+.025);
+        g.gain.exponentialRampToValueAtTime(.00001,start+.52);
+        o.connect(g).connect(ctx.destination); o.start(start); o.stop(start+.55);
+      });
+    } catch {} // si el navegador bloquea el sonido, conservar el aviso visual
+  }
+  async function openReceipt(a){
+    if(!alive || suppression())return;
+    notice=null;render();
+    const number=String(a.order_ref||'').replace(/^RECIBO X /i,'');
+    let id=a.receipt_id;
+    const from=location.hash;
+    if(!id && number)try{
+      const rows=await api.recList('TESORERIA',null,number,50,null);
+      id=rows.find(r=>String(r.numero)===number)?.id;
+    }catch{}
+    if(alive && !suppression() && from===location.hash)
+      location.hash='#/autorizaciones?v=recibos'+(id?'&recibo='+encodeURIComponent(id):'');
+  }
+  function receiptHtml(){
+    if(!receipts.length || document.hidden)return '';
+    if(receipts.some(a=>!seenReceipts.has(a.id))){
+      try { for(const id of JSON.parse(localStorage.getItem(cacheKey)||'[]'))seenReceipts.add(id); }catch{}
+      const fresh=receipts.filter(a=>!seenReceipts.has(a.id)).sort((a,b)=>Date.parse(b.raised_at)-Date.parse(a.raised_at));
+      if(fresh.length){
+        fresh.forEach(a=>seenReceipts.add(a.id));
+        try {localStorage.setItem(cacheKey,JSON.stringify([...seenReceipts].slice(-500)));}catch{}
+        const next=notice=fresh[0];
+        chime();
+        later(()=>{if(notice===next){notice=null;render();}},6000);
+      }
+    }
+    const a=notice;
+    if(!a)return '';
+    const amount=String(a.reason||'').split(' · ')[0].split(/Tesorería:\s*/i)[1]||'';
+    return '<div role="status" style="background:white;color:#102934;padding:16px;border-radius:15px;border-left:5px solid #00abb4;box-shadow:0 8px 32px #12344529;overflow-wrap:anywhere">'+
+      '<button type="button" data-rx-hide aria-label="Cerrar aviso" style="float:right;border:none;border-radius:8px;padding:8px 13px;cursor:pointer">×</button>'+
+      '<small style="color:#007882">TESORERÍA · '+receipts.length+' pendiente(s)</small><br><b>Nuevo recibo · '+esc(a.order_ref)+'</b>'+
+      '<div style="margin:7px 0">'+esc([a.client,amount,nm(a.raised_by)].filter(Boolean).join(' · '))+'</div>'+
+      '<button class="al-btn al-main" type="button" data-rx-view>Ver recibo →</button></div>';
+  }
   function beep() {
     if (!alive || S.suppressed === 'PIN' || S.suppressed === 'FIRMA') return;
     try {
@@ -161,6 +215,7 @@ function createComAlarm(api, me) {
     const nid = linkId(); if (!nid || typeof api.comAlarmByNotification !== 'function') return;
     window.__okdBootHash = '';
     try { const a = await api.comAlarmByNotification(nid); if (!alive) return; S.focus = a || { missing: true }; } catch (e) { if (!alive) return; S.focus = { missing: true }; }
+    if(soft(S.focus)){const a=S.focus;S.focus=null;return openReceipt(a);}
     S.minimized = false; render();
   }
   // si hay alarmas SONANDO, el recuadro del enlace va DENTRO del aviso (si fuera aparte, el aviso lo taparía); si no, es un recuadro propio
@@ -202,9 +257,10 @@ function createComAlarm(api, me) {
       if (!ring.length) h += focusHtml(ring, false);
     }
     // pila inferior: nunca con PIN, firma ni formularios críticos abiertos (no tapa operaciones de transportistas)
+    const rx = !S.suppressed && !ring.length && !S.focus ? receiptHtml() : '';
     const tl = toasts.list();
-    if (!S.suppressed && (mine.length || tl.length || msgHtml)) {
-      h += '<div class="al-stack' + (ring.length && S.minimized ? ' al-up' : '') + '" data-al-stack>' + msgHtml +
+    if (!S.suppressed && (mine.length || tl.length || msgHtml || rx)) {
+      h += '<div class="al-stack' + (ring.length && S.minimized ? ' al-up' : '') + '" data-al-stack>' + rx + msgHtml +
         (mine.length ? '<div role="status" class="al-mine" data-al-mine>' + mine.slice(0, 3).map(a => '<div><b>' + esc(a.number) + '</b> · ' + (a.sheet_key === 'AUTORIZACION' ? 'autorización ' : 'pedido ') + esc(a.order_ref) + ' · <b>' + esc(ST[a.status] || a.status) + '</b>' +
           (a.revision_comercial ? ' · REVISIÓN COMERCIAL (no escala)' : a.escalated_at ? ' · ESCALADA a las ' + hhmm(a.escalated_at) : '') + '</div>').join('') + '</div>' : '') +
         tl.map(a => '<div role="status" aria-live="polite" class="al-toast' + (a.status === 'ATENDIDA' ? '' : ' al-cancel') + '" data-al-toast="' + esc(a.id) + '"><div>✓ <b>' + esc(a.number) + '</b> · ' +
@@ -213,6 +269,9 @@ function createComAlarm(api, me) {
           '</div><button type="button" class="al-x" data-al-toast-close="' + esc(a.id) + '" aria-label="Cerrar aviso">×</button></div>').join('') + '</div>';
     }
     host.innerHTML = h;
+    const hideRx=host.querySelector('[data-rx-hide]'), viewRx=host.querySelector('[data-rx-view]');
+    if(hideRx)hideRx.onclick=()=>{notice=null;render();};
+    if(viewRx)viewRx.onclick=()=>{if(notice)openReceipt(notice);};
     const cb = host.querySelector('[data-al-close]'); if (cb) cb.onclick = () => { S.focus = null; render(); };
     host.querySelectorAll('[data-al-toast-close]').forEach(b => b.onclick = () => toasts.close(b.dataset.alToastClose));
     host.querySelectorAll('[data-al-attend]').forEach(b => b.onclick = () => attend(b.dataset.alAttend, Number(b.dataset.alV), b));
@@ -250,6 +309,10 @@ function createComAlarm(api, me) {
       if (typeof api.comMyAlarmsPage === 'function') { const r = await api.comMyAlarmsPage(20); items = (r && r.items) || []; total = (r && r.total_pending) || 0; complete = !(r && r.has_more); }
       else { items = await api.comMyAlarms() || []; total = items.filter(a => a.status === 'PENDIENTE_ATENCION').length; }
       if (!alive) return;
+      receipts=items.filter(a=>soft(a)&&a.ring);
+      if(notice&&!receipts.some(a=>a.id===notice.id))notice=null;
+      total=Math.max(0,total-items.filter(a=>soft(a)&&a.status==='PENDIENTE_ATENCION').length);
+      items=items.filter(a=>!soft(a));
       // una alarma NUEVA o una nueva ESCALADA vuelve a abrir el aviso aunque se haya minimizado
       const keys = items.filter(a => a.ring).map(etapa);
       if (keys.some(k => !S.known.has(k))) S.minimized = false;
