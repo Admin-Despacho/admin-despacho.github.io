@@ -13,6 +13,8 @@ const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'ap
 export const RECEIPT_EXT = EXT;
 
 export const SupabaseCuotas = {
+  comFinBajas(){return this._rpc('com_fin_bajas_lista',{});},
+  comFinBaja(p){return this._rpc('com_fin_baja',p);},
   comCuotaAjustes() { return this._rpc('com_cuota_ajustes_lista', {}); },
   comCuotaAjustar(p) { return this._rpc('com_cuota_ajustar', p); },
   comCuotas(scope, from, to) { return this._rpc('com_cuotas', { p_scope: scope, p_from: from, p_to: to }); },

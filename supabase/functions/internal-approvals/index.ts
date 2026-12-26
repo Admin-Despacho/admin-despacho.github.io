@@ -35,6 +35,10 @@ const devStore = {
   async updateJob(id: string, patch: any) { must(await admin.from('dev_email_jobs').update(patch).eq('id', id)); }
 };
 // Recibos digitales (23/12): rec_email_jobs en cola o con error (hasta 10 intentos). Adjunta el PDF definitivo guardado (depósito privado rec-files).
+const bajaStore = {
+  async claim(limit:number){return must(await admin.rpc('com_claim_fin_baja_mail',{p_limit:limit}));},
+  async finish(j:any,patch:any){must(await admin.from('com_fin_baja_mail').update(patch).eq('id',j.id).eq('status','SENDING').eq('attempts',j.attempts));}
+};
 const resolutionStore = {
   async claim(limit:number) { return must(await admin.rpc('rec_claim_resolution_mail',{p_limit:limit})); },
   async finish(j:any,patch:any) {
@@ -114,7 +118,7 @@ const sendInspectionGmail = inspectionGmailSender({
 });
 const deps = {
   mailBatchLimit:()=>provider.batchLimit(),
-  cronSecret: Deno.env.get('CRON_SECRET') ?? '', appUrl: (Deno.env.get('APP_URL') ?? '').replace(/\/$/, ''), store, customerStore, devStore, recStore, resolutionStore, sheetStore, inspStore, provider, sendInspectionGmail,
+  cronSecret: Deno.env.get('CRON_SECRET') ?? '', appUrl: (Deno.env.get('APP_URL') ?? '').replace(/\/$/, ''), store, customerStore, devStore, recStore, bajaStore, resolutionStore, sheetStore, inspStore, provider, sendInspectionGmail,
   inlineLogo: inlineLogoFrom(logoModule),   // RC4.1: logo del Recibido Conforme embebido por CID (no depende de APP_URL)
   async sheetVia() { const r = must(await admin.from('notification_settings').select('sheet_email_via').eq('id', 'DEFAULT').single()) as any; return r && r.sheet_email_via || 'RESEND'; },
   async queueSheetEmails() { must(await admin.rpc('queue_sheet_emails', { p_day: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Mendoza' }).format(new Date()) })); },

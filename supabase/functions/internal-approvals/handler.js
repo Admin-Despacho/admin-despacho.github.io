@@ -1,3 +1,4 @@
+import {sendBajas} from '../_shared/fin-baja-mail.js';
 // Edge Function "internal-approvals": envío de emails de rutas internas (cola idempotente), reintento y configuración.
 import { hasPerm } from './mail-legacy-rules.js';
 import { sendQueuedEmails } from '../_shared/internal-route.js';
@@ -38,6 +39,10 @@ async function handleRaw(req, deps) {
     if (action === 'send_customer_queued' && deps.devStore) { try { results.push(...await sendDevolucionEmails({ store: deps.devStore, provider: deps.provider, inlineLogo: deps.inlineLogo })); } catch (e) { results.push({ devoluciones: 'ERROR', error: String(e.message || e) }); } }
     // Recibos digitales (23/12): misma regla. Solo recibos APROBADOS con su PDF definitivo; si la tabla no existe o falla, se informa y se sigue.
     if (action === 'send_customer_queued' && deps.recStore) { try { results.push(...await sendReciboEmails({ store: deps.recStore, provider: deps.provider, inlineLogo: deps.inlineLogo })); } catch (e) { results.push({ recibos: 'ERROR', error: String(e.message || e) }); } }
+    if (action === 'send_customer_queued' && !me && deps.bajaStore) {
+      try {results.push(...await sendBajas(deps.bajaStore,deps.provider));}
+      catch {results.push({avisosBaja:'ERROR'});}
+    }
     if (action === 'send_customer_queued' && !me && deps.resolutionStore) {
       try { results.push(...await sendResolutionMail({store:deps.resolutionStore,provider:deps.provider})); }
       catch { results.push({avisosRecibos:'ERROR'}); }

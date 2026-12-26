@@ -62,7 +62,7 @@ export async function vCuotas(m, ctx) {
   if (!S.month) S.month = today0.slice(0, 7);
   const from = addD(S.month + '-01', -35), to = addD(S.month + '-01', 70);
   m.innerHTML = '<p class="micro">Cargando cuotas…</p>';
-  const [data, ajustes] = await Promise.all([api.comCuotas(S.scope, from, to),api.comCuotaAjustes ? api.comCuotaAjustes().catch(() => null) : Promise.resolve([])]);
+  const [data, ajustes, bajas] = await Promise.all([api.comCuotas(S.scope, from, to),api.comCuotaAjustes ? api.comCuotaAjustes().catch(() => null) : Promise.resolve([]), api.comFinBajas ? api.comFinBajas().catch(()=>null) : []]);
   if (ctx.dead()) return;
   const waiting = (ajustes || []).filter(a=>a.activa);
   for (const item of data.items) item.esperaEntrega = waiting.some(a=>a.cuota===item.id);
@@ -127,6 +127,7 @@ export async function vCuotas(m, ctx) {
       btn.onclick=()=>ajusteModal(ctx,c,null,again,data.can_admin); b.after(btn);
     });
   }
+  bajasFinanciacion(m,ctx,bajas,L,again);
   m.querySelectorAll('[data-cq-rec]').forEach(b => b.onclick = () => modalRecibo(ctx, byId(b.dataset.cqRec), today, again));
   m.querySelectorAll('[data-cq-pro]').forEach(b => b.onclick = () => modalProrroga(ctx, byId(b.dataset.cqPro), today, st, again));
   m.querySelectorAll('[data-cq-ver]').forEach(b => b.onclick = async () => { try { const u = await api.comCuotaReceiptUrl(b.dataset.cqVer); window.open(u, '_blank', 'noopener'); } catch (e) { toast(errMsg(e), true); } });
@@ -377,4 +378,73 @@ function ajusteModal(ctx, c, a, again, directo = false) {
       host.innerHTML = ''; ctx.toast(r.estado === 'APROBADO' ? 'Cambio aprobado y aplicado a la cuota.' : decision ? 'Cambio de cuota · ' + r.estado : 'Solicitud enviada a Administración.'); again();
     } catch(e) { msg(errMsg(e)); host.querySelectorAll('button').forEach(x => x.disabled = false); }
   });
+}
+
+// Baja del plan completo. Las cuotas siguen activas hasta la confirmación final.
+function bajasFinanciacion(m,ctx,lista,cuotas,again){
+  if (!ctx.api.comFinBaja) return;
+  const pending=(lista||[]).filter(b=>['MAXI','ADMIN'].includes(b.estado));
+  const history=(lista||[]).filter(b=>b.resuelto);
+  const stage={MAXI:'Pendiente de Maxi',ADMIN:'Pendiente de Administración',CANCELADA:'Financiación dada de baja',RECHAZADA:'Baja rechazada'};
+  const summary=b=>'<h3>'+esc(b.cliente)+' · '+esc(b.numero)+'</h3><p class="micro">Pedido o comprobante · '+esc(b.pedido||'Sin referencia')+'</p>'+
+    '<p><b>'+esc(stage[b.estado])+'</b> · '+esc(b.nombre)+' · '+hhmm(b.fecha)+'</p>'+
+    '<p style="overflow-wrap:anywhere"><b>Motivo de Comercial</b> · '+esc(b.motivo)+'</p>'+
+    (b.revisado?'<p>Aprobada por Maxi · '+hhmm(b.revisado)+' '+esc(b.comentario)+'</p>':'')+
+    (b.resuelto?'<p>'+esc(b.quien)+' · '+hhmm(b.resuelto)+' '+esc(b.nota)+'</p>':'')+
+    '<p>'+b.resumen.cobradas+' cobradas · '+b.resumen.pendientes+' pendientes · Saldo '+pesos(b.resumen.saldo)+'</p>';
+  const card=b=>'<article class="cq-card" style="overflow-wrap:anywhere" data-baja-id="'+esc(b.solicitud)+'">'+summary(b)+
+    (b.puede?'<button type="button" class="btn primary" data-baja-review="'+esc(b.id)+'">Revisar solicitud</button>':'')+'</article>';
+  const panel=document.createElement('section');
+  panel.innerHTML=lista===null?'<p class="cq-warn">No se pudieron consultar las bajas. Volvé a abrir Cuotas a cobrar.</p>':
+    (pending.length?'<h2>Bajas de financiación ('+pending.length+')</h2>'+pending.map(card).join(''):'')+
+    (history.length?'<details><summary>Bajas resueltas · últimos 30 días</summary>'+history.map(card).join('')+'</details>':'');
+  m.firstElementChild.after(panel);
+  panel.querySelectorAll('[data-baja-review]').forEach(btn=>btn.onclick=()=>open(null,pending.find(b=>b.id===btn.dataset.bajaReview)));
+  const focus=ctx.state.bajaAviso;ctx.state.bajaAviso=null;
+  if(focus){
+    const el=[...panel.querySelectorAll('[data-baja-id]')].find(n=>n.dataset.bajaId===focus);
+    if(el){if(el.closest('details'))el.closest('details').open=true;el.scrollIntoView({block:'center'});el.style.border='2px solid #008997';}
+  }
+  if(!lista)return;
+  m.querySelectorAll('[data-cq-rec]').forEach(el=>{
+    const c=cuotas.find(i=>i.id===el.dataset.cqRec);
+    if(!c?.mine||!c.can_act||c.status!=='PENDIENTE'||ctx.me.id==='bcec8c65-d813-468f-ba8f-6f76076806bd')return;
+    const existing=pending.find(b=>b.solicitud===c.request_id);
+    const btn=document.createElement('button');btn.type='button';btn.className='btn danger';
+    btn.textContent=existing?'Baja · '+stage[existing.estado]:'Cancelar financiación';
+    btn.disabled=!!existing;btn.onclick=()=>open(c,null);el.parentElement.appendChild(btn);
+  });
+  function open(c,b){
+    const final=b?.estado==='ADMIN',planes=final?b.resumen.planes:[];
+    const host=modal(ctx,'<form data-baja-form style="overflow-wrap:anywhere"><h2>'+(c?'Cancelar financiación':'Revisar baja de financiación')+'</h2>'+
+      (c?'<p><b>'+esc(c.client)+' · '+esc(c.number)+'</b></p><div class="note warn">La solicitud incluye toda la financiación. Las cuotas seguirán vigentes hasta que Maxi apruebe y Administración confirme.</div>':
+        summary(b)+'<div class="note warn">'+(final?'La baja retira las cuotas pendientes. Conserva los cobros y no condona la deuda. Se enviará el motivo al solicitante, Maxi y Administración General.':'Al aprobar, el pedido pasa a Administración. La financiación seguirá vigente.')+'</div>')+
+      (final?'<h3>Comprobantes de financiación propia</h3>'+(planes.length?'<p>Revisá las referencias vinculadas. Marcá solo los planes de esta operación.</p>'+planes.map(x=>'<label class="field"><span><input type="checkbox" data-plan value="'+esc(x.id)+'" '+(x.vinculado?'checked disabled':'')+'> '+esc(x.doc)+' · '+pesos(x.saldo)+(x.vinculado?' · Vinculado':'')+'</span></label>').join(''):'<p>No hay planes activos identificados para este documento. Verificá el saldo en cuenta corriente.</p>')+
+      '<label class="field"><span><input type="checkbox" data-check> Verifiqué los comprobantes y el saldo a dar de baja.</span></label>':'')+
+      (c?'<label class="field"><span>Motivo obligatorio</span><select class="input" required><option value="">Elegí un motivo</option><option>Error en la financiación</option><option>Cambio de condición de pago</option><option>Operación anulada</option><option>Otro</option></select></label>':'')+
+      '<label class="field"><span>'+(c?'Observación (obligatoria si elegís Otro)':'Observación (obligatoria para rechazar)')+'</span><textarea class="input" rows="3" maxlength="450"></textarea></label><p data-error role="alert"></p><div class="cq-acc"><button type="button" class="btn outline" data-close-b>Volver</button>'+
+      (b?'<button type="button" class="btn outline" data-no>Rechazar solicitud</button>':'')+
+      '<button type="submit" class="btn '+(final?'danger':'primary')+'">'+(c?'Enviar a Maxi':final?'Confirmar baja':'Aprobar y enviar a Administración')+'</button></div></form>');
+    const form=host.querySelector('form'), find=s=>form.querySelector(s);
+    find('[data-close-b]').onclick=()=>host.innerHTML='';
+    if(b)find('[data-no]').onclick=()=>send(true);
+    form.onsubmit=e=>{e.preventDefault();send(false)};
+    let busy=false;
+    async function send(no){
+      if(busy)return;
+      const fail=t=>find('[data-error]').textContent=t;
+      const note=find('textarea').value.trim(),why=find('select')?.value;
+      if((no||why==='Otro')&&!note)return fail('Escribí el motivo para continuar.');
+      if(final&&!no&&!find('[data-check]').checked)return fail('Confirmá la revisión del saldo y los comprobantes.');
+      const action=no?'RECHAZAR':c?'SOLICITAR':final?'CONFIRMAR':'APROBAR';
+      if(final&&!no&&!confirm('¿Dar de baja la financiación completa '+b.numero+' y notificar por correo?'))return;
+      busy=true;form.querySelectorAll('button').forEach(x=>x.disabled=true);
+      try{
+        await ctx.api.comFinBaja({p_solicitud:c?c.request_id:b.solicitud,p_accion:action,p_motivo:[why,note].filter(Boolean).join(' · '),p_baja:b?.id||null,p_resumen:b?.resumen||null,p_planes:[...form.querySelectorAll('[data-plan]:checked')].map(x=>x.value)});
+        if(host.contains(form))host.innerHTML='';
+        ctx.toast(no?'Solicitud rechazada.':c?'Solicitud enviada a Maxi.':final?'Financiación dada de baja. Correos en cola.':'Aprobada por Maxi. Administración recibió el aviso.');
+        if(!ctx.dead())again();
+      }catch(e){busy=false;fail(errMsg(e));form.querySelectorAll('button').forEach(x=>x.disabled=false);}
+    }
+  }
 }

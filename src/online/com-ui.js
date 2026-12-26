@@ -335,7 +335,10 @@ async function mount(api, me, host) {
     if (disposed || st.locked) return;
     try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { }
     $('#comModal').innerHTML = '<div class="modalbg"><div class="modal"><div class="sectionhead"><h2>Avisos</h2><button class="btn outline" type="button" data-close>Cerrar</button></div>' +
-      (bellItems.map(x => '<div class="note' + (x.read ? '' : ' warn') + '" style="margin:6px 0"><b>' + esc(x.title) + '</b><br><small>' + esc(x.body || '') + ' · ' + when(x.at) + '</small>' + (x.kind==='EXCEPCION_ADMIN'?'<br><button type="button" class="btn outline" data-exc-review="'+esc(x.request_id)+'">Ver solicitud</button>':'')+'</div>').join('') || '<p class="micro">Sin avisos.</p>') + '</div></div>';
+      (bellItems.map(x => '<div class="note' + (x.read ? '' : ' warn') + '" style="margin:6px 0"><b>' + esc(x.title) + '</b><br><small>' + esc(x.body || '') + ' · ' + when(x.at) + '</small>' + (String(x.kind).startsWith('BAJA_FIN_')?'<br><button type="button" class="btn outline" data-fin-review="'+esc(x.request_id)+'">Ver en Cuotas a cobrar</button>':x.kind==='EXCEPCION_ADMIN'?'<br><button type="button" class="btn outline" data-exc-review="'+esc(x.request_id)+'">Ver solicitud</button>':'')+'</div>').join('') || '<p class="micro">Sin avisos.</p>') + '</div></div>';
+    host.querySelectorAll('[data-fin-review]').forEach(b=>b.onclick=()=>{
+      $('#comModal').innerHTML='';st.tab='cuotas';st.bajaAviso=b.dataset.finReview;nav();render();
+    });
     host.querySelectorAll('[data-exc-review]').forEach(b=>b.onclick=()=>{
       $('#comModal').innerHTML='';
       st.tab='historial'; st.hist.detail={id:b.dataset.excReview}; nav(); render();
