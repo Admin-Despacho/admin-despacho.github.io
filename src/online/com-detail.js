@@ -47,7 +47,7 @@ export const EV = { ENVIADA: 'Solicitud enviada a Administración', PENDIENTE: '
   REVISION_CORREGIDA: 'Comercial corrigió la solicitud', REVISION_DEVUELTA_CONVERTIDA: 'Devolución pasada al circuito anterior', ASIGNADA_POR_HORARIO: "Asignada al reemplazo por horario", DEVUELTA_AL_TITULAR: "Volvió al titular al ingresar",
   CUOTA_PRORROGA: 'Cuota · prórroga informada por el comercial', CUOTA_COBRADA: 'Cuota cobrada · recibo cargado', CUOTA_PAGO_PARCIAL: 'Cuota · pago parcial con recibo',
   CUOTA_ATRASADA: 'Cuota sin cobrar · aviso por correo a Administración',
-  BAJA_FIN_MAXI:'Baja solicitada a Maxi', BAJA_FIN_ADMIN:'Baja aprobada por Maxi', BAJA_FIN_CANCELADA:'Baja confirmada por Administración', BAJA_FIN_RECHAZADA:'Baja rechazada', EXCEPCION_ADMIN: 'Excepción solicitada a Administración', EXCEPCION_SOLICITADA: 'WhatsApp preparado para Gerencia', APROBADA_EXCEPCION_GERENCIA: 'Aprobada por excepción de Gerencia', EXCEPCION_RECHAZADA_GERENCIA: 'Excepción rechazada por Gerencia' };   // 23/12   // 16/12: cuotas a cobrar
+  TITULAR_REASIGNADA:'Titularidad reasignada', BAJA_FIN_MAXI:'Baja solicitada a Maxi', BAJA_FIN_ADMIN:'Baja aprobada por Maxi', BAJA_FIN_CANCELADA:'Baja confirmada por Administración', BAJA_FIN_RECHAZADA:'Baja rechazada', EXCEPCION_ADMIN: 'Excepción solicitada a Administración', EXCEPCION_SOLICITADA: 'WhatsApp preparado para Gerencia', APROBADA_EXCEPCION_GERENCIA: 'Aprobada por excepción de Gerencia', EXCEPCION_RECHAZADA_GERENCIA: 'Excepción rechazada por Gerencia' };   // 23/12   // 16/12: cuotas a cobrar
 // con la revisión comercial, «Solicitud enviada» ya no va directo a Administración
 const evLabel = (r, k) => k === 'ENVIADA' && r && r.review && !/^NO_APLICA/.test(r.review.state || '') ? 'Solicitud enviada a revisión comercial' : (EV[k] || k);
 const RESOLVING = ['APROBADA', 'APROBADA_CON_MODIFICACIONES', 'RECHAZADA', 'DEVUELTA_CON_MODIFICACIONES', 'RETIRADA_POR_COMERCIAL', 'REVISION_RECHAZADA', 'REVISION_DEVUELTA'];
@@ -282,7 +282,9 @@ export function detailView(r, opts = {}) {
     '<div class="az-section">Detalle de la solicitud</div><div class="az-fields">' +
     field('Pedido', esc(r.order_ref || 'No informado')) + field('Origen', esc(origin(r))) +
     field('CUIT / Documento', esc((r.client && (r.client.cuit || ((r.client.doc_type || '') + ' ' + (r.client.doc_number || '')).trim())) || 'No informado')) +
-    field('Comercial', esc(person(r.requested_by).name || '—')) +
+    (r.fin_titular ? field('Titular por reasignación', esc(person(r.fin_titular).name)) +
+      field('Autor original', esc(person(r.requested_by).name || '—')) :
+      field('Comercial', esc(person(r.requested_by).name || '—'))) +
     field(ok ? 'Condiciones autorizadas' : r.status === 'DEVUELTA' ? 'Condiciones PROPUESTAS en la devolución' : 'Condiciones solicitadas', (ok || r.status === 'DEVUELTA' ? moneyAR(t.amount) + ' · ' : '') + termsTxt(r.kind, t), true) +
     (r.review && r.review.state !== 'NO_APLICA_SIN_REVISOR' ? field('Revisión comercial', esc(person(r.review.by).name || '—') + ' · ' + esc({ PENDIENTE: 'pendiente', APROBADA: 'aprobada y enviada a Administración', DEVUELTA: 'modificaciones solicitadas', RECHAZADA: 'rechazada', INTERVENIDA: 'intervenida por Administración', OMITIDA_AUSENCIA: 'omitida por ausencia', OMITIDA_DESACTIVADA: 'omitida (desactivada)', OMITIDA_SIN_REVISOR: 'omitida', NO_APLICA_PROPIA: 'no aplica (solicitud propia)', NO_APLICA_AUSENCIA: 'omitida por ausencia' }[r.review.state] || r.review.state) + (r.review.reviewed_by && r.review.reviewed_at ? ' · ' + esc(person(r.review.reviewed_by).name || '') + ' · ' + fechaHora(r.review.reviewed_at) : ''), true) : '') +
     (r.decided_by && !['PENDIENTE', 'REVISION'].includes(r.status) ? field('Resolvió', esc(dec.name || '—') + (dec.role ? ' — ' + esc(dec.role) : '') + (r.decided_as === 'SUPLENTE_ADMIN' ? ' · suplencia de ' + esc(r.assigned_approver) : '') + ' · ' + fechaHora(r.decided_at), true)
