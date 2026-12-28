@@ -1,3 +1,4 @@
+import { resolveOrderConflict } from './online/order-conflict.js';
 import './styles/offline.css';
 import './styles/online.css';
 import './styles/login-brand.css';
@@ -53,7 +54,8 @@ async function loadLegacy() {
     drafts: { touch: (k, n, c, cnt, o, content) => api.touchDraft(k, n, c, cnt, o, content), content: k => api.draftContent(k), remove: k => api.deleteDraft(k), list: () => api.listDrafts() },
     routes: { routing: () => api.routingRules(), rules: () => api.financialRules(), template: id => api.currentTemplate(id), pdf: { settings: () => api.dispatchSettings(), save: (id, v, n, b) => api.saveRoutePdf(id, v, n, b), error: (id, v, m) => api.routePdfError(id, v, m), snapshot: id => api.routePdfSnapshot(id), download: (id, v) => api.downloadRoutePdf(id, v) }, refreshModels: (id, m) => api.routeRefreshModels(id, m),   // 10/12/2026: PDF / Excel / pantalla de la versión GUARDADA
    
-      vehicles: () => api.listVehicles(), carriers: () => api.listCarriers(), responsables: id => api.responsables(id), dispatchExternal: p => api.dispatchExternalRoute(p), publish: async p => { try {
+      vehicles: () => api.listVehicles(), carriers: () => api.listCarriers(), responsables: id => api.responsables(id), conflict: api._rpc ? (m,k,ids)=>resolveOrderConflict(api,m,k,ids) : null,
+      dispatchExternal: (p,release) => release ? api._rpc('route_release_publish',{p,p_conflicts:release,p_external:true}) : api.dispatchExternalRoute(p), publish: async (p,release) => { try {
         if (['CT-ESTE', 'CT-ALR'].includes(p.carrier_id)) {
           p.customer_receipt_version = 1;
           for (const stop of p.stops) {
@@ -64,6 +66,10 @@ async function loadLegacy() {
               return (order.merchandiseLines || []).map(line => ({ ...line, order: String(id) }));
             });
           }
+        }
+        if(release){
+          const r=await api._rpc('route_release_publish',{p,p_conflicts:release,p_external:false});
+          api.flushPushQueue().catch(()=>null);return r;
         }
         return await (p && p.revision_route_id ? api.publishRouteRevision(p) : api.publishRoute(p)); } catch (e) {
         // Reglas financieras cambiadas: se recalcula con la versión vigente y se pide revisar antes de publicar

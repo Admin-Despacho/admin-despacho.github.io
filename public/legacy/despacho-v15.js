@@ -1807,7 +1807,7 @@ const Publisher = {
       '</tbody></table><p class="sheetsum" id="pubSum">' + sheetSummary(rows) + '</p></div>' +
       this.finHtml(rows) + this.nocHtml(rows, nocInfo) +
       (tpl ? '<p class="rp-note">Plantilla de hoja: ' + (tpl.version ? 'v' + tpl.version : 'predeterminada') + '</p>' : '') +
-      '<p class="shiperr" id="pubErr" hidden></p><p class="rp-note" id="pubNocWait" hidden></p></div>' +
+      '<div class="shiperr" id="pubErr" hidden></div><p class="rp-note" id="pubNocWait" hidden></p></div>' +
       '<footer><button class="btn ghost" type="button" id="pubCancel">Cancelar</button>' + (this.tplErr || rows.some(r => FinancingPlans.blocked(rowKey(r))) ? '<button class="btn soft" type="button" id="pubRetry">REINTENTAR</button>' : '') +
       '<button class="btn go" type="button" id="pubGo"' + (blockMsg ? ' disabled' : '') + '>' + title + '</button></footer></div>';
     document.body.appendChild(m);
@@ -1831,9 +1831,10 @@ const Publisher = {
     m.querySelector('#pubGo').onclick = async ev => {
       // UN CLIC: una sola acción en curso por hoja (un doble clic no lanza un segundo intento en paralelo)
       if (m._accion) return; const accion = m._accion = {};
-      try { await this._publicarHoja(m, ev); } finally { if (m._accion === accion) m._accion = null; }
+      try { await this._publicarHoja(m, ev, m._releaseOnce); } finally { if (m._accion === accion) m._accion = null; }
     };
-    this._publicarHoja = async (m, ev) => {
+    this._publicarHoja = async (m, ev, release) => {
+      m.querySelector('#pubErr').hidden=true;
       // nunca se publica con NOC aplicándose o con error (aunque el clic llegue antes de que el botón se deshabilite)
       if (this._nocRun) { try { await this._nocRun; } catch (e) { } }
       while (m._nocInflight && m._nocInflight.size) { try { await Promise.allSettled([...m._nocInflight]); } catch (e) { } }   // reintentos y aplicaciones manuales incluidos
@@ -1881,7 +1882,7 @@ const Publisher = {
         } finally { keep.forEach(k => { k.r.monto = k.monto; k.r.obsPago = k.obs; }); }
         const pl = plOut;
         if (external) {
-          const r = await b.dispatchExternal(pl);
+          const r = await b.dispatchExternal(pl,release);
           avisos.push(...await this.versionGuardada(r, pl, rows, armar));   // 10/12/2026: PDF / Excel / pantalla = importes GUARDADOS
           RouteStore.published = { id: r.id, number: r.number, at: r.dispatched_at || r.completed_at || r.published_at, carrier: carrier.name, responsable: '', mode: 'EXTERNAL' };
           RouteStore.log({ tipo: 'hoja despachada a transporte tercerizado', numero: r.number, transportista: carrier.name, version: r.version || 1 }); await RouteStore.flush();
@@ -1890,7 +1891,7 @@ const Publisher = {
           await this.afterPublish(r, pl.pdf_model, false); await this.render();
           const pb = document.getElementById('btnPrint'); if (pb) pb.click();
         } else {
-          const r = await b.publish(pl);
+          const r = await b.publish(pl,release);
           avisos.push(...await this.versionGuardada(r, pl, rows, armar));   // 10/12/2026: PDF / Excel / pantalla = importes GUARDADOS
           RouteStore.published = { id: r.id, number: r.number, at: r.published_at, carrier: carrier.name, responsable: (resp.find(u => u.id === r.responsable_id) || {}).full_name || '', mode: 'APP' };
           RouteStore.log({ tipo: 'hoja publicada', numero: r.number }); await RouteStore.flush();
@@ -1904,6 +1905,12 @@ const Publisher = {
         // Reserva huérfana (pedidos reservados por este borrador que NO están en ninguna parada): el servidor no los publica en silencio.
         const inSheet = new Set(RouteStore.rows.filter(r => r.sale).flatMap(r => RouteStore.stopOrders(r)));
         const free = orf.filter(x => !inSheet.has(x));
+        if (/PEDIDO_YA_EN_OTRA_HOJA/.test(msg) && b.conflict && !plOut?.revision_route_id) {
+          ev.target.disabled=true;
+          try { await b.conflict(m,RouteStore.sheetId,[...inSheet].map(String)); }
+          finally { ev.target.disabled=false; }
+          return;
+        }
         const saldoCambio = /NOC_PISO|NOC_TOPE_CC/.test(msg);   // 09/12/2026: el saldo cambió entre la revisión y la publicación (nada se guardó: la publicación es atómica)
         if ((free.length || saldoCambio) && (m._autoRetry || 0) < 2) {   // UN CLIC: se recalcula y se reintenta solo (hasta 2 veces), sin pedirle nada al operario
           m._autoRetry = (m._autoRetry || 0) + 1;
