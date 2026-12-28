@@ -322,8 +322,16 @@ export class SupabaseApi {
     // Con Realtime conectado se mantiene un respaldo cada 120 s; con la pestaña oculta no se consulta y al volver se actualiza en el acto.
     let rt = '', last = Date.now(), missed = false;
     const run = () => { last = Date.now(); missed = false; cb(); };
-    const ch = this.sb.channel('okd-live').on('postgres_changes', { event: '*', schema: 'public', table: 'routes' }, () => run())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => run()).subscribe(st => { rt = st; onStatus && onStatus(st); });
+    // Un mismo despacho genera cambios de hoja y notificaciones en ráfaga.
+    // Agrupar en ventanas fijas sin postergar indefinidamente la actualización.
+    let burst = null, closed = false;
+    const changed = () => {
+      if (closed) return;
+      if (!globalThis.window?.OKD_OPT?.front_poll) return run();
+      if (burst === null) burst = setTimeout(() => { burst = null; if (!closed) run(); }, 180);
+    };
+    const ch = this.sb.channel('okd-live').on('postgres_changes', { event: '*', schema: 'public', table: 'routes' }, changed)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, changed).subscribe(st => { rt = st; onStatus && onStatus(st); });
     const t = setInterval(() => {
       if (!(typeof window !== 'undefined' && window.OKD_OPT && window.OKD_OPT.front_poll)) return run();
       if (typeof document !== 'undefined' && document.hidden) { missed = true; return; }
@@ -332,7 +340,7 @@ export class SupabaseApi {
     }, 20000);
     const vis = () => { if (!document.hidden && missed) run(); };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', vis);
-    return () => { clearInterval(t); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', vis); this.sb.removeChannel(ch); };
+    return () => { closed = true; clearTimeout(burst); clearInterval(t); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', vis); this.sb.removeChannel(ch); };
   }
   async shippingConfirm(p) {
     const { data, error } = await this.sb.rpc('confirm_shipping_amount', { p: p });

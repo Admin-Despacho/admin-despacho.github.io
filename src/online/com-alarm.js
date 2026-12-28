@@ -349,9 +349,15 @@ function createComAlarm(api, me) {
     obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
   }
   on(window, 'keydown', e => { if (e.key === 'Escape' && S.ringing && !S.minimized && host.querySelector('[data-al-panel]')) { S.minimized = true; render(); } });
-  on(window, 'online', () => { if (!stopped) poll(); });
-  on(document, 'visibilitychange', () => { if (!stopped && !document.hidden) poll(); });
-  on(window, 'focus', () => { if (!stopped) poll(); });
+  // El navegador puede emitir los tres eventos al volver a la misma pantalla.
+  let wakeTimer = null;
+  function wake(){
+    if (!alive || stopped || wakeTimer !== null) return;
+    wakeTimer = later(() => { wakeTimer = null; if (!stopped) poll(); }, 120);
+  }
+  on(window, 'online', wake);
+  on(document, 'visibilitychange', () => { if (!document.hidden) wake(); });
+  on(window, 'focus', wake);
   on(window, 'hashchange', () => { if (!stopped) focusFromLink(); });
   S.poll = poll;   // reconexión / pruebas: consultar ya (el reloj y el escalamiento siguen siendo del servidor)
   poll().then(() => { if (alive) { schedule(); focusFromLink(); refreshDevices().then(() => { if (alive) render(); }); } });
