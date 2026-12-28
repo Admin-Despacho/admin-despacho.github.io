@@ -1882,7 +1882,7 @@ const Publisher = {
         } finally { keep.forEach(k => { k.r.monto = k.monto; k.r.obsPago = k.obs; }); }
         const pl = plOut;
         if (external) {
-          const r = await b.dispatchExternal(pl,release);
+          const r = release ? await b.dispatchExternal(pl,release) : await b.dispatchExternal(pl);
           avisos.push(...await this.versionGuardada(r, pl, rows, armar));   // 10/12/2026: PDF / Excel / pantalla = importes GUARDADOS
           RouteStore.published = { id: r.id, number: r.number, at: r.dispatched_at || r.completed_at || r.published_at, carrier: carrier.name, responsable: '', mode: 'EXTERNAL' };
           RouteStore.log({ tipo: 'hoja despachada a transporte tercerizado', numero: r.number, transportista: carrier.name, version: r.version || 1 }); await RouteStore.flush();
@@ -1891,7 +1891,7 @@ const Publisher = {
           await this.afterPublish(r, pl.pdf_model, false); await this.render();
           const pb = document.getElementById('btnPrint'); if (pb) pb.click();
         } else {
-          const r = await b.publish(pl,release);
+          const r = release ? await b.publish(pl,release) : await b.publish(pl);
           avisos.push(...await this.versionGuardada(r, pl, rows, armar));   // 10/12/2026: PDF / Excel / pantalla = importes GUARDADOS
           RouteStore.published = { id: r.id, number: r.number, at: r.published_at, carrier: carrier.name, responsable: (resp.find(u => u.id === r.responsable_id) || {}).full_name || '', mode: 'APP' };
           RouteStore.log({ tipo: 'hoja publicada', numero: r.number }); await RouteStore.flush();
