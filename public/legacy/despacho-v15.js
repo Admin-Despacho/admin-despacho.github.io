@@ -1800,7 +1800,7 @@ const Publisher = {
       (!external && resp.length ? '<label>Responsable <select class="ed" id="pubResp">' + resp.map(u => '<option value="' + u.id + '">' + esc(u.full_name) + '</option>').join('') + '</select></label>' : '') +
       (carrier && carrier.kind === 'INTERNO' && vehicles.length ? '<label>Vehículo (obligatorio) <select class="ed" id="pubVeh">' + vehicles.map(v => '<option value="' + v.id + '">' + esc(v.name + ' · ' + v.plate) + '</option>').join('') + '</select></label>' : '') +
       '<p class="shiperr" id="pubBlock"' + (blockMsg ? '' : ' hidden') + '>' + esc(blockMsg) + '</p>' +
-      this.readyHtml(ready, bad) +
+      '<div id="pubConflict" role="status" hidden></div>' + this.readyHtml(ready, bad) +
       (previaPisos.length ? '<p class="rp-note" id="pubPisos">' + previaPisos.map(esc).join('<br>') + '</p>' : '') +
       (descartadas.length ? '<p class="rp-note" id="pubNocRegla"><b>REVISAR · notas de crédito sin aplicar</b> (no hace falta hacer nada: la hoja se publica igual)<br>' + descartadas.map(esc).join('<br>') + '</p>' : '') +
       '<div class="bulwrap"><table class="bultab"><thead><tr><th>PARADA</th><th>BULTOS</th></tr></thead><tbody>' + rows.map((r, i) => '<tr><td>' + esc(r.cliente) + ' <small>' + esc(r.mainOrder || '') + '</small></td><td><input class="ed" data-bul="' + i + '" inputmode="numeric" placeholder="opcional" value="' + (Number.isInteger(parseInt(r.bultos, 10)) && parseInt(r.bultos, 10) >= 0 ? parseInt(r.bultos, 10) : '') + '"></td></tr>').join('') +
@@ -1822,6 +1822,10 @@ const Publisher = {
     m._ctx = { carrier, names, external, resp, vehicles }; this._pendOpen = undefined;
     this.bindPending(m);
     this.bindNoc(m, rows);
+    if (b.conflict && !RouteStore.revision_route_id) {
+      const ids=[...new Set(rows.flatMap(r=>RouteStore.stopOrders(r)).map(String))];
+      if(ids.length) b.conflict(m,RouteStore.sheetId,ids);
+    }
     if (opts && opts.refac) {   // 15/12/2026 · «Revisar importe»: directo al pedido dentro de REVISAR, con el campo de importe listo
       const el = m.querySelector('[data-refac-pid="' + opts.refac + '"]'), g = el && el.closest('details'); if (g) g.open = true;
       if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); const i = el.querySelector('[data-ramt]'); if (i) i.focus({ preventScroll: true }); }
@@ -1906,7 +1910,7 @@ const Publisher = {
         const inSheet = new Set(RouteStore.rows.filter(r => r.sale).flatMap(r => RouteStore.stopOrders(r)));
         const free = orf.filter(x => !inSheet.has(x));
         if (/PEDIDO_YA_EN_OTRA_HOJA/.test(msg) && b.conflict && !plOut?.revision_route_id) {
-          ev.target.disabled=true;
+          er.hidden=true; ev.target.disabled=true;
           try { await b.conflict(m,RouteStore.sheetId,[...inSheet].map(String)); }
           finally { ev.target.disabled=false; }
           return;
