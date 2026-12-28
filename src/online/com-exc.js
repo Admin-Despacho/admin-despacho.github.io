@@ -50,15 +50,31 @@ export function excButtonHtml(r) {
   if (!excEligible(r) || r.exception?.request_version === r.version) return '';
   return '<div class="az-excbox"><label class="field">Observación de Comercial (opcional)<textarea class="input" style="min-height:90px" maxlength="500" data-exc-note placeholder="Contá por qué solicitás la excepción"></textarea></label><p class="micro">Administración verá tu observación y se incluirá en el WhatsApp para Andrea.</p><button type="button" class="btn primary" data-exc-go="' + esc(r.id) + '">Solicitar excepción a Administración</button><div data-exc-msg role="status"></div></div>';
 }
+function adminTerms(r){
+  const t=r.exception.requested_terms;
+  return [moneyAR(t.amount),condicion(r.kind,t),...(t.schedule||[]).map(p=>dmy(p.due)+' · '+moneyAR(p.amount)),t.issuer_name,t.issuer_cuit].filter(Boolean).join(' / ');
+}
 export function adminExcHtml(r) {
   const x=r?.exception;
   if (!x?.can_prepare || x.request_version!==r.version || !(x.status==='ADMIN'||x.vigente)) return '';
   const last=LAST.get(r.id);
-  return '<div class="az-excbox"><button type="button" class="btn az-wa" data-exc-admin data-exc-go="'+esc(r.id)+'">'+WA_ICON+'Enviar a Andrea por WhatsApp</button><div data-exc-msg role="status">'+(last?.version===r.version?waNote(last.url,last.opened):'')+'</div></div>';
+  const approve=x.status==='ADMIN' && x.requested_terms ?
+    '<div class="note" style="margin:12px 0"><b>Excepción pendiente de Administración</b><p>Observación comercial · '+esc(x.observation||'Sin observación')+'</p><p>Condiciones solicitadas para la excepción · '+esc(adminTerms(r))+'</p><button type="button" class="btn primary" data-exc-approve>Aprobar como administrador</button></div>':'';
+  return approve+'<div class="az-excbox"><button type="button" class="btn az-wa" data-exc-admin data-exc-go="'+esc(r.id)+'">'+WA_ICON+'Enviar a Andrea por WhatsApp</button><div data-exc-msg role="status">'+(last?.version===r.version?waNote(last.url,last.opened):'')+'</div></div>';
 }
 export function wireExcButton(host, api, r, toast, after) {
   const b = host.querySelector('[data-exc-go="' + (window.CSS && CSS.escape ? CSS.escape(r.id) : r.id) + '"]'); if (!b) return;
   const msg = host.querySelector('[data-exc-msg]');
+  const approve=host.querySelector('[data-exc-approve]');
+  if(approve) approve.onclick=async()=>{
+    if(b.disabled||approve.disabled||!confirm('¿Aprobar por excepción como Administración General?\\n'+r.number+' · '+r.client.razon_social+'\\n'+adminTerms(r)+'\\nSe aplicarán estas condiciones sin derivar a Andrea.'))return;
+    approve.disabled=b.disabled=true;
+    try{
+      await api.comExcAdminApprove(r.id,r.version,r.exception.requested_terms);
+      toast('Excepción aprobada por Administración General.');
+      if(after)after();
+    }catch(e){approve.disabled=b.disabled=false;toast(errMsg(e),true);}
+  };
   b.onclick = async () => {
     if (b.disabled) return; b.disabled = true; if (msg) msg.innerHTML = '';
     try {

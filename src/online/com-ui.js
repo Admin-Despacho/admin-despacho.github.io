@@ -178,8 +178,10 @@ export function kpiBox(k, amount, compact) {
     (compact ? '' : '<div class="kpi-message ' + (bad ? 'kpi-warn' : 'kpi-ok') + '">' + (bad ? 'Por encima del techo recomendado. Se envía igualmente a aprobación.' : low ? 'Por debajo del piso recomendado. Se puede solicitar igualmente.' : 'Dentro de la banda recomendada. La aprobación corresponde a Gerencia.') + '</div>') +
     '<p class="micro" style="margin:7px 0 0">Fuente: ' + esc(k.source || 'cargas diarias de Depósito') + (k.last_update ? ' · actualizado ' + when(k.last_update) : '') + (k.excluded_docs ? ' · ' + k.excluded_docs + ' comprobante(s) en conciliación excluidos' : '') + '. Comercial no carga ventas.</p></div>';
 }
+const adminPending=r=>r?.exception?.status==='ADMIN' && r.exception.can_prepare && r.version===r.exception.request_version;
 function requestList(arr, sel, meId) {
   return arr.map(r => '<button type="button" class="request az-req ' + (sel === r.id ? 'active' : '') + '" data-select="' + esc(r.id) + '" data-st="' + esc(r.status) + '"' + (sel === r.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '><div class="row between"><b>' + requestNumber(r) + (r.order_ref ? ' · ' + esc(r.order_ref) : '') + '</b>' + pill(r) + '</div>' +
+    (adminPending(r)?'<strong class="pill pending">Excepción pendiente de Administración</strong>':'') +
     '<small>' + esc(r.client.razon_social) + ' · ' + esc(origin(r)) + (meId && r.assigned_approver_id && r.assigned_approver_id !== meId && r.status === 'PENDIENTE' ? ' · asignada a ' + esc(String(r.assigned_approver || '').split(' — ')[0]) : '') + (r.status === 'REVISION' && r.review ? ' · revisa ' + esc(String(r.review.by || '').split(' — ')[0]) : '') + '</small>' +
     '<div class="row between"><div class="amount">' + moneyAR((r.final_terms || r.current_terms || {}).amount) + fxInfo(r,(r.final_terms || r.current_terms || {}).amount) + '</div><span class="micro">' + esc(TYPE[r.kind]) + '</span></div>' +
     (r.status === 'PENDIENTE' && pendingSince(r) ? '<small class="az-reqwait">◷ En espera hace <span data-wait-since="' + esc(pendingSince(r)) + '">' + fmtElapsed(Date.now() - Date.parse(pendingSince(r))) + '</span></small>' : '') +
@@ -641,7 +643,7 @@ async function mount(api, me, host) {
     let all = pre;
     if (!all) { const q = st.inboxSeq = (st.inboxSeq || 0) + 1; all = await inboxLoad(); if (disposed || q !== st.inboxSeq) return; setConn(true); learnSkew(all); }
     if (disposed || st.locked || st.tab !== 'gerencia' || viewSeq !== st.viewSeq) return;
-    const pend = all.filter(x => x.status === 'PENDIENTE' || x.status === 'REVISION').length;
+    const pend = all.filter(x => adminPending(x) || x.status === 'PENDIENTE' || x.status === 'REVISION').length;
     let r = st.sel && all.find(x => x.id === st.sel), lost = null;
     if (st.sel && !r && st.inboxLost && st.inboxLost.id === st.sel) r = lost = st.inboxLost; else if (!r) { st.inboxLost = null; r = all[0]; }
     st.sel = r ? r.id : null; st.inboxL = all; st.inboxSig = signature(all) + signature(st.inboxLost);
@@ -661,9 +663,10 @@ async function mount(api, me, host) {
       (revMode && (soloRev || cfg.is_admin) ? revInfoHtml() : '') +
       '<div class="grid two az-layout"><section class="card"><div class="sectionhead"><h2>Bandeja de solicitudes</h2>' + (revMode ? '<select id="gFilter">' + REV_FILTERS.map(([k, l]) => '<option value="' + k + '"' + (revFilter() === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>'
         : '<select id="gFilter"><option value="PENDIENTE"' + (st.invFilter === 'PENDIENTE' ? ' selected' : '') + '>Pendientes</option><option value="TODAS"' + (st.invFilter === 'TODAS' ? ' selected' : '') + '>Todas</option></select>') + '</div>' +
-      '<div class="requests">' + requestList(all, r && r.id, me.id) + '</div></section><section class="card" id="gDetail">' + (lost ? '<div class="note warn" data-az-lost style="margin-bottom:12px">La solicitud ' + esc(lost.number) + ' cambió de estado y ya no figura en «Pendientes». Se sigue mostrando hasta que elijas otra.</div>' : '') + (r ? details(r, { kpi: true, finance: fin, actions, notes: true, sync: syncText() }) : '<p class="micro">Sin solicitudes.</p>') + '</section></div>';
+      '<div class="requests">' + requestList(all, r && r.id, me.id) + '</div></section><section class="card" id="gDetail">' + (lost ? '<div class="note warn" data-az-lost style="margin-bottom:12px">La solicitud ' + esc(lost.number) + ' cambió de estado y ya no figura en «Pendientes». Se sigue mostrando hasta que elijas otra.</div>' : '') + (r ? details(r, { kpi: true, finance: fin, actions: (actions||"")+adminExcHtml(r), notes: true, sync: syncText() }) : '<p class="micro">Sin solicitudes.</p>') + '</section></div>';
     $('#gFilter').onchange = e => { if (revMode) st.revFilter = e.target.value; else st.invFilter = e.target.value; st.sel = null; st.inboxLost = null; render(); };
     if (r) wireRevActions(r, () => render());
+    if (r && adminExcHtml(r)) wireExcButton($('#gDetail'),api,r,toast,()=>{st.inboxLost=null;st.sel=null;render();});
     host.querySelectorAll('[data-select]').forEach(b => b.onclick = () => { st.sel = b.dataset.select; st.inboxLost = null; vGerencia(m, st.inboxL).then(() => { const d = $('#gDetail'); if (d && window.innerWidth < 950) d.scrollIntoView({ block: 'start' }); }); });
     host.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => decide(r, b.dataset.dec));
   }
