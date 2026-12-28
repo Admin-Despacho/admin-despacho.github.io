@@ -71,8 +71,9 @@ const DB = 'okd_recibos_v1', STORE = 'drafts';
 function idb() { return new Promise((ok, no) => { if (!('indexedDB' in window)) return no(new Error('sin IndexedDB')); const r = indexedDB.open(DB, 1);
   r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
 const memo = {};
+let temporal = false;
 async function tx(mode, fn) { try { const db = await idb(); return await new Promise((ok, no) => { const t = db.transaction(STORE, mode), s = t.objectStore(STORE), r = fn(s); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); }); }
-  catch (e) { return fn(null); } }
+  catch (e) { temporal = true; const r = fn(null); return r && r.result; } }
 export const drafts = {
   async list(owner) { const L = await tx('readonly', s => s ? s.getAll() : { result: Object.values(memo) }); return (L || []).filter(d => d.owner === owner).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))); },
   async get(id) { return tx('readonly', s => s ? s.get(id) : { result: memo[id] }); },
@@ -101,7 +102,7 @@ export function elegirEntrega(d, x) {
 }
 const mailValido = m => m.length <= 200 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$/.test(m) && !/[.]invalid$/i.test(m);
 export function nuevoBorrador(me, rcfg) {
-  return { id: uuid(), owner: me.id, version: null, created_at: new Date().toISOString(), tipo: 'COLABORADOR', branch: (rcfg && rcfg.branch) || 'MONTECASEROS', moneda: 'ARS',
+  return { id: uuid(), owner: me.id, version: null, created_at: new Date().toISOString(), tipo: 'CLIENTE', branch: (rcfg && rcfg.branch) || 'MONTECASEROS', moneda: 'ARS',
     entrega: { nombre: '' }, recibe: receptor(me), concepto: '', lineas: [{ medio: 'EFECTIVO', detalle: '', referencia: '', importe: '' }], imputaciones: [nuevaImputacion()],
     adjuntos: [], email: '', email_sug: null, observaciones: '', firmas: {}, op: null };
 }
@@ -382,9 +383,10 @@ export async function vRecibos(m, ctx) {
       if(S.desdeFicha){n.tipo='CLIENTE';elegirEntrega(n,S.desdeFicha);S.desdeFicha=null;}
       await drafts.put(n); S.draft = n.id; }   // «+» → Cargar nuevo recibo (los borradores anteriores quedan)
     const lista = await drafts.list(me.id); if (!L.isConnected) return;
+    if(temporal && !m.querySelector("[data-rx-temp]")) L.insertAdjacentHTML("beforebegin", '<div class="note warn" data-rx-temp role="alert">El almacenamiento local falló. Los borradores temporales se pierden al cerrar o recargar esta página.</div>');
     let d = S.draft && lista.find(x => x.id === S.draft) || null;
     if (!d) { L.innerHTML = '<div class="sectionhead"><h2>Carga del recibo</h2><button class="btn primary" type="button" data-rx-new>+ Nuevo recibo</button></div>' +
-      (lista.length ? '<p class="micro">Borradores guardados en este dispositivo (no se pierden al navegar ni al recargar):</p>' + lista.map(x => '<div class="rx-item" data-rx-draft="' + esc(x.id) + '"><div><b>' + (x.version ? 'Corrección · versión ' + (x.version + 1) : 'Borrador') + '</b> · ' + esc(x.concepto || 'sin concepto') +
+      (lista.length ? '<p class="micro">Borradores disponibles en este dispositivo</p>' + lista.map(x => '<div class="rx-item" data-rx-draft="' + esc(x.id) + '"><div><b>' + (x.version ? 'Corrección · versión ' + (x.version + 1) : 'Borrador') + '</b> · ' + esc(x.concepto || 'sin concepto') +
         '<br><small>' + esc((x.entrega.nombre || '—') + ' → ' + (x.recibe.nombre || '—')) + ' · ' + esc(pesos(totalDe(x.lineas), x.moneda)) + ' · ' + esc(arFechaHora(x.updated_at)) + '</small></div><div class="rx-acts"><button class="btn outline" type="button" data-rx-open="' + esc(x.id) + '">Abrir</button><button class="btn ghost" type="button" data-rx-del="' + esc(x.id) + '">Descartar</button></div></div>').join('')
         : '<div class="rx-empty">No tenés borradores. Tocá «+ Nuevo recibo» o el botón «+» de arriba.</div>');
       L.querySelector('[data-rx-new]').onclick = async () => { const n = nuevoBorrador(me, rcfg); await drafts.put(n); S.draft = n.id; carga(L, Rt); };
