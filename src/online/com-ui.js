@@ -585,6 +585,58 @@ async function mount(api, me, host) {
     host.querySelectorAll('[data-hid]').forEach(b => b.onclick = async () => { H.scroll = window.scrollY; H.detail = { id: b.dataset.hid }; await render(); window.scrollTo(0, 0); });
     if (H.restoreScroll != null) { const y = H.restoreScroll; H.restoreScroll = null; requestAnimationFrame(() => window.scrollTo(0, y)); }
   }
+  function recoverHtml(r) {
+    return cfg.is_admin && r?.kind === 'FINANCIACION' && r.status === 'RECHAZADA' && typeof api._rpc === 'function'
+      ? '<button type="button" class="btn primary" style="background:#08754e;color:white;margin-top:12px" data-recover-fin>↻ Recuperar</button>' : '';
+  }
+  function wireRecover(root, r) {
+    const button = root.querySelector('[data-recover-fin]');
+    if (!button || !recoverHtml(r)) return;
+    button.onclick = () => {
+      const d = document.createElement('dialog');
+      d.style.cssText = 'width:min(440px,92vw);box-sizing:border-box;padding:22px;border:0;border-radius:16px;color:#102b33;box-shadow:0 14px 80px #001d3640';
+      d.innerHTML = '<form><h2 style="margin-top:0">Recuperar financiación</h2><b></b>' +
+        '<p>La solicitud volverá a la bandeja para una nueva decisión. El rechazo quedará en el historial.</p>' +
+        '<label class="field"><span>Observaciones (opcional)</span><textarea autofocus class="input" rows="4" maxlength="600" placeholder="¿Qué cambió desde el rechazo?"></textarea></label>' +
+        '<small>La observación será visible en el historial de la solicitud.</small><p role="alert" style="color:#a22"></p>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn outline">Cancelar</button><button class="btn primary" type="submit">Confirmar recuperación</button></div></form>';
+      d.querySelector('b').textContent = [r.number,r.client?.razon_social].filter(Boolean).join(' · ');
+      document.body.append(d);
+      d.onclose = () => d.remove();
+      d.querySelector('button').onclick = () => d.close();
+      const form = d.querySelector('form'), note = d.querySelector('textarea');
+      let busy = false;
+      d.oncancel = e => { if (busy) e.preventDefault(); };
+      form.onsubmit = async e => {
+        e.preventDefault();
+        if (busy || disposed || st.locked) return;
+        busy = true;
+        for (const el of form.elements) el.disabled = true;
+        let res;
+        try {
+          res = await api._rpc('com_recover_financing', {p_id:r.id,p_version:r.version,p_note:note.value.trim() || null});
+        } catch (error) {
+          busy = false;
+          for (const el of form.elements) el.disabled = false;
+          d.querySelector('[role=alert]').textContent = errMsg(error);
+          return;
+        }
+        d.close();
+        if (disposed || st.locked) return;
+        st.hist.loaded = false;
+        st.hist.detailSig = null;
+        if (st.tab === 'gerencia') {
+          st.revFilter = 'PENDIENTES';
+          st.invFilter = 'PENDIENTE';
+          st.sel = r.id;
+          st.inboxLost = null;
+        }
+        toast('Solicitud recuperada · ' + (res.status === 'REVISION' ? 'Pendiente de revisión comercial' : 'Pendiente de Administración'));
+        await render();
+      };
+      d.showModal();
+    };
+  }
   async function histDetail(m, pre) {
     const seq = st.viewSeq, H = st.hist, id = H.detail.id;
     let r = pre || null, err = null; if (!r) { try { r = await api.comRequestDetail(id); setConn(true); learnSkew(r); } catch (e) { if (isForbidden(e)) { lockOut(); return; } err = errMsg(e); } }
@@ -592,10 +644,11 @@ async function mount(api, me, host) {
     H.detailSig = r ? signature(r) : null; H.detailR = r;
     m.innerHTML = '<button class="btn outline" type="button" id="hBack">← Volver al listado</button>' +
       (err ? '<div class="note warn" style="margin-top:10px">' + esc(err) + '</div>' : '<div style="margin-top:12px" class="card az-card">' + details(r, { notes: true, urgent: !!urgWho(), sync: syncText(),
-        actions: (r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine ? correctionHtml(r) : revActionsHtml(r)) + (adminExcHtml(r) || (urgWho() === 'comercial' ? excButtonHtml(r) : '')) }) + '</div>');
+        actions: recoverHtml(r) + (r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine ? correctionHtml(r) : revActionsHtml(r)) + (adminExcHtml(r) || (urgWho() === 'comercial' ? excButtonHtml(r) : '')) }) + '</div>');
     if (r && urgWho()) wireUrgent(r, urgWho());
     if (r && r.status === 'DEVUELTA_REVISION' && r.review && r.review.mine) wireCorrection(r, () => histDetail(m));
     if (r) wireRevActions(r, () => histDetail(m));
+    if (r) wireRecover(m, r);
     if (r) wireExcButton(m, api, r, toast, () => { H.detailSig = null; histDetail(m); });   // 23/12
     $('#hBack').onclick = () => { H.detail = null; H.detailSig = null; H.restoreScroll = H.scroll; render(); };   // vuelve SIN recargar: mismos filtros, mismo listado y posición
   }
@@ -663,9 +716,10 @@ async function mount(api, me, host) {
       (revMode && (soloRev || cfg.is_admin) ? revInfoHtml() : '') +
       '<div class="grid two az-layout"><section class="card"><div class="sectionhead"><h2>Bandeja de solicitudes</h2>' + (revMode ? '<select id="gFilter">' + REV_FILTERS.map(([k, l]) => '<option value="' + k + '"' + (revFilter() === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>'
         : '<select id="gFilter"><option value="PENDIENTE"' + (st.invFilter === 'PENDIENTE' ? ' selected' : '') + '>Pendientes</option><option value="TODAS"' + (st.invFilter === 'TODAS' ? ' selected' : '') + '>Todas</option></select>') + '</div>' +
-      '<div class="requests">' + requestList(all, r && r.id, me.id) + '</div></section><section class="card" id="gDetail">' + (lost ? '<div class="note warn" data-az-lost style="margin-bottom:12px">La solicitud ' + esc(lost.number) + ' cambió de estado y ya no figura en «Pendientes». Se sigue mostrando hasta que elijas otra.</div>' : '') + (r ? details(r, { kpi: true, finance: fin, actions: (actions||"")+adminExcHtml(r), notes: true, sync: syncText() }) : '<p class="micro">Sin solicitudes.</p>') + '</section></div>';
+      '<div class="requests">' + requestList(all, r && r.id, me.id) + '</div></section><section class="card" id="gDetail">' + (lost ? '<div class="note warn" data-az-lost style="margin-bottom:12px">La solicitud ' + esc(lost.number) + ' cambió de estado y ya no figura en «Pendientes». Se sigue mostrando hasta que elijas otra.</div>' : '') + (r ? details(r, { kpi: true, finance: fin, actions: recoverHtml(r)+(actions||"")+adminExcHtml(r), notes: true, sync: syncText() }) : '<p class="micro">Sin solicitudes.</p>') + '</section></div>';
     $('#gFilter').onchange = e => { if (revMode) st.revFilter = e.target.value; else st.invFilter = e.target.value; st.sel = null; st.inboxLost = null; render(); };
     if (r) wireRevActions(r, () => render());
+    if (r) wireRecover($('#gDetail'), r);
     if (r && adminExcHtml(r)) wireExcButton($('#gDetail'),api,r,toast,()=>{st.inboxLost=null;st.sel=null;render();});
     host.querySelectorAll('[data-select]').forEach(b => b.onclick = () => { st.sel = b.dataset.select; st.inboxLost = null; vGerencia(m, st.inboxL).then(() => { const d = $('#gDetail'); if (d && window.innerWidth < 950) d.scrollIntoView({ block: 'start' }); }); });
     host.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => decide(r, b.dataset.dec));
