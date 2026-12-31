@@ -42,8 +42,17 @@ export const SupabaseRec = {
 const ahora = () => new Date().toISOString();
 const okEmail = e => /^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(e) && e.length <= 200;
 const txt = (v, n) => { const s = String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n); return s || null; };
+export function cuilEntrega(valor) {
+  const raw = String(valor ?? '').trim();
+  if (!/^(?:[0-9]{11}|[0-9]{2}-[0-9]{8}-[0-9])$/.test(raw)) return '';
+  const n = raw.replaceAll('-', '');
+  if (!/^2[0347]/.test(n) || n.slice(2,10) === '00000000') return '';
+  const suma = [5,4,3,2,7,6,5,4,3,2].reduce((s,p,i) => s + p * Number(n[i]), 0);
+  return (11 - suma % 11) % 11 === Number(n[10]) ? n : '';
+}
 function validar(p) {
   if (!p || typeof p !== 'object') throw E('BAD_INPUT');
+  if (!cuilEntrega(p.entrega?.cuil)) throw E('CUIL_REQUIRED', 'Ingresá un CUIL válido de quien entrega y firma.');
   const cur = String(p.moneda || '').toUpperCase(); if (!['ARS', 'USD'].includes(cur)) throw E('BAD_CURRENCY', 'elegí ARS o USD (una sola moneda por recibo)');
   if (!['CLIENTE', 'COLABORADOR'].includes(p.tipo)) throw E('BAD_TYPE', 'elegí si es de un cliente o entre colaboradores');
   for (const k of ['entrega', 'recibe']) if (!p[k] || !txt(p[k].nombre, 120)) throw E('PARTY_REQUIRED', 'falta quién ' + (k === 'entrega' ? 'entrega' : 'recibe'));
@@ -65,7 +74,7 @@ function validar(p) {
   }
   if (suma>tot) throw E('BAD_INVOICE','La suma imputada supera el total');
   const party = x => ({ nombre: txt(x.nombre, 120), padron: txt(x.padron, 20), ref: txt(x.ref, 60), doc: txt(x.doc, 20) });
-  return { d: { tipo: p.tipo, moneda: cur, concepto: txt(p.concepto, 300), lineas, factura: null, imputaciones, adjuntos: (p.adjuntos || []).slice(0, 5), entrega: party(p.entrega), recibe: party(p.recibe), observaciones: txt(p.observaciones, 500) }, total: tot, currency: cur };
+  return { d: { tipo: p.tipo, moneda: cur, concepto: txt(p.concepto, 300), lineas, factura: null, imputaciones, adjuntos: (p.adjuntos || []).slice(0, 5), entrega: {...party(p.entrega), cuil:cuilEntrega(p.entrega.cuil)}, recibe: party(p.recibe), observaciones: txt(p.observaciones, 500) }, total: tot, currency: cur };
 }
 const CAMPOS = ['tipo', 'moneda', 'concepto', 'entrega', 'recibe', 'lineas', 'factura', 'imputaciones', 'adjuntos', 'observaciones'];
 export const recDiff = (a, b, ea, eb) => CAMPOS.filter(k => JSON.stringify(a && a[k]) !== JSON.stringify(b && b[k])).map(k => ({ campo: k, antes: a ? a[k] : null, ahora: b ? b[k] : null }))

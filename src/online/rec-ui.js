@@ -10,7 +10,7 @@
 //   Sin consultas periódicas: cada consulta la dispara una acción (abrir la pestaña, elegir un recibo, buscar, enviar o resolver).
 // =====================================================================================================================================
 import { prepararRecibo } from './com-cuotas.js';
-import { MEDIOS, REC_ST, fmtRec, recDiff } from './rec-api.js';
+import { cuilEntrega, MEDIOS, REC_ST, fmtRec, recDiff } from './rec-api.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const errMsg = e => String((e && e.message) || e).replace(/^[A-Z_]+:\s*/, '');
 const MED = Object.fromEntries(MEDIOS);
@@ -108,19 +108,21 @@ export function nuevoBorrador(me, rcfg) {
 }
 // datos que se firman: si cambian, las firmas se invalidan
 // (los comprobantes adjuntos y el correo no se firman: agregarlos no quita las firmas)
-const firmado = d => JSON.stringify([d.tipo, d.moneda, d.concepto, d.entrega && d.entrega.nombre, d.recibe && d.recibe.nombre, d.lineas.map(l => [l.medio, l.detalle, l.referencia, centavos(l.importe)]), comprobantes(d), d.observaciones]);
+const firmado = d => JSON.stringify([d.tipo, d.moneda, d.concepto, d.entrega && d.entrega.nombre, cuilEntrega(d.entrega?.cuil), d.recibe && d.recibe.nombre, d.lineas.map(l => [l.medio, l.detalle, l.referencia, centavos(l.importe)]), comprobantes(d), d.observaciones]);
 export function aServidor(d) {   // borrador → datos del servidor (centavos)
 
   return { tipo: d.tipo, moneda: d.moneda, concepto: d.concepto, observaciones: d.observaciones || null,
-    entrega: { nombre: d.entrega.nombre, padron: d.entrega.padron || null, ref: d.entrega.ref || null, doc: d.entrega.doc || null },
+    entrega: { nombre: d.entrega.nombre, cuil: cuilEntrega(d.entrega.cuil), padron: d.entrega.padron || null, ref: d.entrega.ref || null, doc: d.entrega.doc || null },
     recibe: { nombre: d.recibe.nombre, padron: d.recibe.padron || null, ref: d.recibe.ref || null, doc: d.recibe.doc || null },
     lineas: d.lineas.map(l => ({ medio: l.medio, detalle: l.detalle || null, referencia: l.referencia || null, importe_cents: centavos(l.importe) })),
     imputaciones: comprobantes(d).map(f => ({tipo:f.tipo || 'FACTURA',numero:String(f.numero || '').trim(),importe_cents:centavos(f.importe) || 0})),
     adjuntos: (d.adjuntos || []).filter(a => a.path).map(a => ({ path: a.path, sha256: a.sha256, mime: a.mime, size: a.size, nombre: a.nombre || null })) };
 }
-export function validarBorrador(d, rcfg) {
+const errorCuil = 'Ingresá el CUIL válido de quien entrega y firma (11 dígitos).';
+export function validarBorrador(d, rcfg, historico = false) {
   const e = [];
   if (!String(d.entrega.nombre || '').trim()) e.push('Completá quién entrega.'); if (!String(d.recibe.nombre || '').trim()) e.push('Completá quién recibe.');
+  if (!historico && !cuilEntrega(d.entrega.cuil)) e.push(errorCuil);
   if (!String(d.concepto || '').trim()) e.push('Completá el concepto.'); if (!d.lineas.length) e.push('Cargá al menos un medio de pago.');
   d.lineas.forEach((l, i) => { const c = centavos(l.importe); if (!Number.isFinite(c) || c <= 0) e.push('Renglón ' + (i + 1) + ': el importe tiene que ser un número mayor a cero (por ejemplo 150.000,00).');
     if (l.medio === 'OTRO' && !String(l.detalle || '').trim()) e.push('Renglón ' + (i + 1) + ': en «Otro» indicá el medio.'); });
@@ -149,7 +151,7 @@ export function vistaHtml(v) {
     : est === 'RECHAZADO' ? '<div class="rx-band no">RECHAZADO POR ' + porQuien(v) + ' · SIN VALIDEZ</div>' : est === 'DEVUELTO' ? '<div class="rx-band warn">DEVUELTO PARA CORREGIR · SIN VALIDEZ</div>'
     : est === 'BORRADOR' ? '<div class="rx-band draft">BORRADOR · SIN NÚMERO · SIN VALIDEZ</div>' : '<div class="rx-band warn">PENDIENTE DE VALIDACIÓN POR TESORERÍA</div>';
   const fir = rol => { const f = (v.firmas || []).find(x => x.rol === rol); return '<div class="rx-sig">' + (f && f.png_b64 ? '<img alt="Firma" src="data:image/png;base64,' + esc(f.png_b64) + '">' : '<div class="rx-sig-empty"></div>') +
-    '<b>' + esc(f ? f.aclaracion : rol === 'ENTREGA' ? '' : d.recibe.nombre) + '</b><span>Firma y aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span></div>'; };
+    '<b>' + esc(f ? f.aclaracion : rol === 'ENTREGA' ? '' : d.recibe.nombre) + '</b>' + (rol === 'ENTREGA' && d.entrega.cuil ? '<span>CUIL ' + esc(d.entrega.cuil) + '</span>' : '') + '<span>Firma y aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span></div>'; };
   const listaImp = comprobantes(d);
   const fac = listaImp.length ? '<div class="rx-fac"><b>FACTURA O NDP A IMPUTAR</b>' + listaImp.map(f => '<div>' + esc(textoImp(f,cur)) + '</div>').join('') + (d.imputaciones?.length ? '<b>' + esc(resumenImp(listaImp,v.total_cents,cur)) + '</b>' : '') + '</div>' : '';
   const medios = d.lineas.length > 1 && new Set(d.lineas.map(l => l.medio)).size > 1 ? 'Pago mixto' : MED[d.lineas[0] && d.lineas[0].medio] || '';
@@ -223,6 +225,7 @@ export async function reciboPdf(v) {
     if (f && f.png_b64) try { doc.addImage('data:image/png;base64,' + f.png_b64, 'PNG', sx[i] + 7, y - 24, 70, 22, 'firma' + rol, 'FAST'); } catch (e) { }
     doc.setDrawColor(60); doc.line(sx[i], y, sx[i] + sw, y); doc.setFontSize(9.5); doc.setFont('helvetica', 'bold');
     if (f || rol === 'RECIBE') doc.text(doc.splitTextToSize(f ? f.aclaracion : (rol === 'ENTREGA' ? '' : d.recibe.nombre), sw)[0], sx[i] + sw / 2, y + 5, { align: 'center' });
+    if (rol === 'ENTREGA' && d.entrega.cuil) doc.text('CUIL ' + d.entrega.cuil, sx[i] + sw / 2, y + 14.5, { align: 'center' });
     doc.setFont('helvetica', 'normal'); doc.setTextColor(...GR); doc.text('Firma y aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe'), sx[i] + sw / 2, y + 10, { align: 'center' }); doc.setTextColor(20); });
   y += 20;
   // estado (nunca se muestra como aprobado si no lo está)
@@ -243,9 +246,9 @@ export async function reciboPdf(v) {
   return doc.output('blob');
 }
 // El mismo control protege ambas acciones en borradores y en el historial.
-export function faltaParaCompartir(d) {
+export function faltaParaCompartir(d, historico = false) {
   if (!d || !d.entrega || !d.recibe || !Array.isArray(d.lineas)) return 'Faltan datos del recibo.';
-  const error = validarBorrador(d, null)[0];
+  const error = validarBorrador(d, null, historico)[0];
   if (error) return error;
   if (!d.branch || !['CLIENTE','COLABORADOR'].includes(d.tipo) || !['ARS','USD'].includes(d.moneda)) return 'Revisá sucursal, tipo de entrega y moneda.';
   if (d.lineas.length>20 || d.lineas.some(l=>!MED[l.medio] || centavos(l.importe)>99999999999999)) return 'Revisá los medios de pago y sus importes.';
@@ -263,7 +266,7 @@ export function faltaEnHistorial(r) {
   const filas = (d.lineas || []).map(l=>({...l,importe:pesos(l.importe_cents).slice(2)}));
   if (totalDe(filas)!==r.total_cents) return 'Revisá los importes.';
   const firmas = Object.fromEntries((r.firmas || []).map(f=>[f.rol,{aclaracion:f.aclaracion,png:'data:image/png;base64,'+(f.png_b64 || '')}]));
-  return faltaParaCompartir({...d,branch:r.branch,email:r.email,lineas:filas,imputaciones:editarImputaciones(d),firmas});
+  return faltaParaCompartir({...d,branch:r.branch,email:r.email,lineas:filas,imputaciones:editarImputaciones(d),firmas}, !Object.hasOwn(d.entrega, "cuil"));
 }
 function habilitarSalidas(panel, validar, pdf, whatsapp) {
   const botones = [panel.querySelector('[data-rx-pdf]'),panel.querySelector('[data-rx-wa]')];
@@ -410,6 +413,7 @@ export async function vRecibos(m, ctx) {
       '<input class="input" data-k="referencia" maxlength="120" placeholder="Nº de operación / cheque" value="' + esc(l.referencia) + '"></div></label></div>';
     const sigBtn = rol => { const f = d.firmas[rol], quien = rol === 'ENTREGA' ? '' : d.recibe.nombre; d.acl = d.acl || {};
       return '<div class="rx-sigbox"><label class="field"><span>Aclaración de quien ' + (rol === 'ENTREGA' ? 'entrega' : 'recibe') + '</span><input class="input" maxlength="120" autocomplete="off" data-acl="' + rol + '" value="' + esc(f ? f.aclaracion : d.acl[rol] || quien || '') + '"></label>' +
+        (rol === 'ENTREGA' ? '<label class="field"><span>CUIL de quien entrega y firma (obligatorio)</span><input class="input" required inputmode="numeric" autocomplete="off" data-rx-cuil placeholder="11 dígitos" value="' + esc(d.entrega.cuil || '') + '"></label>' : '') +
         '<button class="btn outline" type="button" data-rx-sign="' + rol + '">' + (f ? '✓ Firmado · volver a firmar' : '✎ Firmar · ' + (rol === 'ENTREGA' ? 'Entrega' : 'Recibe')) + '</button></div>'; };
     L.innerHTML = '<div class="sectionhead"><h2>' + (d.version ? 'Corregir recibo X · ' + esc(d.numero) + ' (versión ' + (d.version + 1) + ')' : 'Recibo X · número al enviar') + '</h2><button class="btn ghost" type="button" data-rx-back>← Borradores</button></div>' +
       (d.devolucion ? '<div class="note warn" data-rx-devmot><b>Tesorería pidió corregir:</b> ' + esc(d.devolucion) + '</div>' : '') +
@@ -456,6 +460,12 @@ export async function vRecibos(m, ctx) {
     const tocado = () => { resumen(); if (Object.keys(d.firmas).length && d.sig_fp && firmado(d) !== d.sig_fp) { d.firmas = {}; d.sig_fp = null; toast('Cambiaste datos firmados: se quitaron las firmas. Hay que volver a firmar.');
         L.querySelectorAll('[data-rx-sign]').forEach(b => { b.textContent = '✎ Firmar · ' + (b.dataset.rxSign === 'ENTREGA' ? 'Entrega' : 'Recibe'); }); }
       const t = total(); L.querySelector('[data-rx-total]').textContent = pesos(t, d.moneda); L.querySelector('[data-rx-letras]').textContent = enLetras(t, d.moneda); guardar(); preview(); };
+    const campoCuil = L.querySelector('[data-rx-cuil]');
+    campoCuil.oninput = () => {
+      d.entrega.cuil = campoCuil.value;
+      campoCuil.setCustomValidity(cuilEntrega(campoCuil.value) ? '' : errorCuil);
+      tocado();
+    };
     L.querySelectorAll('[data-acl]').forEach(el => el.oninput = () => { d.acl = d.acl || {}; d.acl[el.dataset.acl] = el.value; if (d.firmas[el.dataset.acl]) { delete d.firmas[el.dataset.acl]; d.sig_fp = Object.keys(d.firmas).length ? firmado(d) : null; toast('Cambiaste la aclaración: hay que volver a firmar.'); form(d, L, Rt); } guardar(); });
     L.querySelector('[data-rx-back]').onclick = () => { S.draft = null; carga(L, Rt); };
     L.querySelectorAll('[data-f]').forEach(el => el.oninput = el.onchange = () => { const k = el.dataset.f;
@@ -489,11 +499,13 @@ export async function vRecibos(m, ctx) {
           L.querySelector('[data-mail-info]').textContent = 'Elegí a quien entrega o ingresá su correo.';
           L.querySelector('[data-acl="ENTREGA"]').value = '';
         }
+        campoCuil.value = ""; campoCuil.setCustomValidity("");
         d[k] = { nombre: inp.value }; tocado(); clearTimeout(tm); const q = inp.value.trim(); if (q.length < 2) { box.innerHTML = ''; return; }
         tm = setTimeout(async () => { try { const kind = d.tipo === 'CLIENTE' && k === 'entrega' ? 'CLIENTE' : 'COLABORADOR'; const L2 = await api.recSearch(q, kind); if (!inp.isConnected || inp.value.trim() !== q) return;
           box.innerHTML = L2.map((x, i) => '<button type="button" data-i="' + i + '">' + esc(x.nombre) + '<small>' + esc([x.padron === 'CLIENTE' ? 'Cliente' : 'Colaborador', x.fantasia, x.doc, x.detalle, x.email].filter(Boolean).join(' · ')) + '</small></button>').join('');
           box.querySelectorAll('button').forEach(b => b.onclick = () => { const x = L2[+b.dataset.i]; elegirEntrega(d, x); box.innerHTML = ''; form(d, L, Rt); tocado(); }); } catch (e) { box.innerHTML = '<small class="micro">' + esc(errMsg(e)) + '</small>'; } }, 350); }; });
     L.querySelectorAll('[data-rx-sign]').forEach(b => b.onclick = async () => { const rol = b.dataset.rxSign, quien = rol === 'ENTREGA' ? '' : d.recibe.nombre;
+      if (!cuilEntrega(d.entrega.cuil)) { campoCuil.focus(); return toast(errorCuil, true); }
       const acl = (L.querySelector('[data-acl="' + rol + '"]').value || quien || '').trim(); if (!acl) return toast('Escribí la aclaración de quien firma.', true);
       const png = await pedirFirma(b, 'FIRMA DE QUIEN ' + (rol === 'ENTREGA' ? 'ENTREGA' : 'RECIBE')); if (!png) return;
       d.firmas[rol] = { aclaracion: acl.trim().slice(0, 120), png }; d.sig_fp = firmado(d); await drafts.put(d); form(d, L, Rt); preview(); });

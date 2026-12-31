@@ -1,7 +1,7 @@
 // RECIBOS DIGITALES (23/12/2026) · importes en centavos, número en letras, borradores, correo del recibo aprobado y reglas de la demo (= servidor).
 import { describe, it, expect, beforeEach } from 'vitest';
 import { centavos, pesos, enLetras, enLetrasEntero, aServidor, validarBorrador, nuevoBorrador } from '../../src/online/rec-ui.js';
-import { recDiff, fmtRec } from '../../src/online/rec-api.js';
+import { cuilEntrega, recDiff, fmtRec } from '../../src/online/rec-api.js';
 import { reciboEmail, sendReciboEmails } from '../../supabase/functions/_shared/recibo-mail.js';
 import '../../src/online/api.js';   // mezcla los módulos (comercial, recibos…) en el adaptador de la demo
 import { DemoApi } from '../../src/online/demo-api.js';
@@ -9,7 +9,7 @@ import { hasPerm } from '../../supabase/functions/_shared/rules.js';
 
 const mem = () => { const m = new Map(); return { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
 const PNG = n => 'iVBORw0KGgo' + 'A'.repeat(20) + n;   // «firma» PNG distinta por número (la demo verifica el encabezado y el hash)
-const datos = (over = {}) => ({ tipo: 'COLABORADOR', moneda: 'ARS', concepto: 'Rendición QA', entrega: { nombre: 'Martín Gómez' }, recibe: { nombre: 'Lucía Pérez' },
+const datos = (over = {}) => ({ tipo: 'COLABORADOR', moneda: 'ARS', concepto: 'Rendición QA', entrega: { nombre: 'Martín Gómez', cuil:'20123456786' }, recibe: { nombre: 'Lucía Pérez' },
   lineas: [{ medio: 'EFECTIVO', importe_cents: 15000000 }, { medio: 'TRANSFERENCIA', detalle: 'Banco QA', referencia: 'OP 1', importe_cents: 7500050 }], factura: null, imputaciones:[{tipo:'FACTURA',numero:'QA-01',importe_cents:100}], adjuntos: [], ...over });
 const uid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 
@@ -35,7 +35,7 @@ describe('RX · importes en centavos y en letras', () => {
 describe('RX · borrador → servidor', () => {
   it('RXU-04 aServidor convierte a centavos y valida (correo, «Otro», factura, firmas obligatorias)', () => {
     const d = nuevoBorrador({ id: 'u1' }, null);
-    Object.assign(d, { concepto: 'X', entrega: { nombre: 'A' }, recibe: { nombre: 'B' } }); d.lineas = [{ medio: 'OTRO', detalle: '', referencia: '', importe: '10,5' }];
+    Object.assign(d, { concepto: 'X', entrega: { nombre: 'A', cuil:'27123456780' }, recibe: { nombre: 'B' } }); d.lineas = [{ medio: 'OTRO', detalle: '', referencia: '', importe: '10,5' }];
     expect(aServidor(d).lineas[0].importe_cents).toBe(1050);
     expect(validarBorrador(d, null).join(' ')).toMatch(/indicá el medio/);
     d.lineas[0].detalle = 'Mercado Pago'; d.email = 'mal@'; expect(validarBorrador(d, null).join(' ')).toMatch(/correo/);
@@ -155,5 +155,19 @@ describe('RX · demo (mismas reglas que el servidor)', () => {
     const d = await api2.recDetail(uid(1)); expect([d.resolved_as, d.branch, d.resolved_by]).toEqual(['ADMINISTRACION', 'DIAMANTE', expect.stringMatching(/Gabriela/)]);
     await api2.signIn('wilfredo@okdespacho.demo', 'demo'); await expect(api2.recResolve(uid(1), 1, 'RECHAZAR', 'x', null, 'op4')).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(reciboEmail({ r: { ...d, number: 1, resolved_by_name: 'Gabriela' } }).html).toMatch(/Administración General/);
+  });
+});
+
+describe('CUIL de quien entrega', () => {
+  it('admite con y sin guiones, controla el verificador y rechaza CUIT de empresa', () => {
+    expect(cuilEntrega('20-12345678-6')).toBe('20123456786');
+    expect(cuilEntrega('27123456780')).toBe('27123456780');
+    for (const v of ['', null, '20123456789', '30123456781','12345678']) expect(cuilEntrega(v)).toBe('');
+  });
+  it('exige el CUIL aunque haya documento en el padrón y las firmas sean opcionales', () => {
+    for (const tipo of ['CLIENTE','COLABORADOR']) {
+      const d = datos({tipo, entrega:{nombre:'QA',doc:'20123456786'}});
+      expect(validarBorrador(d, {require_signatures:false}).join(' ')).toMatch(/CUIL/);
+    }
   });
 });
